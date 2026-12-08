@@ -1,0 +1,569 @@
+import { z } from 'zod'
+import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
+import {
+  AlignmentQuestionSchema,
+  BudgetItemSchema,
+  DeckSlideSchema,
+  DecodedBriefSchema,
+  MaterialItemSchema,
+  ReferenceItemSchema,
+  StrategyDirectionSchema,
+  TimelineMilestoneSchema,
+  type ClientProfile,
+  type Project
+} from '../../shared/types'
+
+export const BriefDecodeOutputSchema = z.object({
+  decoded: DecodedBriefSchema,
+  alignmentQuestions: z.array(AlignmentQuestionSchema)
+})
+
+export const StrategyResearchOutputSchema = z.object({
+  strategies: z.array(StrategyDirectionSchema).min(1),
+  references: z.array(ReferenceItemSchema).default([]),
+  deckSlides: z.array(DeckSlideSchema).default([])
+})
+
+export const ExecutionPlanOutputSchema = z.object({
+  summaryNotes: z.string(),
+  materials: z.array(MaterialItemSchema),
+  budgetItems: z.array(BudgetItemSchema),
+  milestones: z.array(TimelineMilestoneSchema)
+})
+
+export const CreativeRefineOutputSchema = z.object({
+  title: z.string(),
+  detail: z.string(),
+  costTag: z.string().optional(),
+  children: z
+    .array(
+      z.object({
+        title: z.string(),
+        detail: z.string(),
+        costTag: z.string().optional()
+      })
+    )
+    .default([])
+})
+
+export function buildSystemInstruction(project: Project, client?: ClientProfile): string {
+  const preset = EVENT_DOMAIN_PRESETS[project.eventType]
+  return [
+    '你是 AE Studio 的资深“客策一体”线下活动策略与执行 AI 合伙人，专精于中国广告/公关行业的快闪 Pop-up、路演巡展与小型展会（参展商）。',
+    '核心工作准则：',
+    '1. 严格融合客户大脑中的品牌调性、决策人审美偏好与绝对红线，拒绝空泛套话。',
+    '2. 所有创意必须同时具备“第一眼吸睛传播力”和“预算/工艺/物业/工期落地可行性”。',
+    `3. 当前场景预设：${preset.label} — ${preset.promptGuidelines}`,
+    client
+      ? `4. 当前客户：${client.name}（${client.industry}），调性：${client.brandTone.join('、')}，绝对红线：${client.redlines.join('；')}。`
+      : '4. 当前项目暂未关联客户档案，请基于 Brief 推断品牌调性。',
+    '5. 当前项目的完整上下文 Markdown 已写入工作目录 `.ae-context/`（附件原件位于 `brief/`）。请务必输出严格合法的 JSON（使用 ```json ... ``` 包裹）。'
+  ].join('\n')
+}
+
+export function buildBriefDecodePrompt(project: Project, extraInstruction?: string): string {
+  const existingAnswers =
+    extraInstruction && project.brief.alignmentQuestions.length > 0
+      ? project.brief.alignmentQuestions
+          .map((q) => {
+            const ans = [...q.selectedOptions, q.customAnswer].filter(Boolean).join('；')
+            return `- [${q.category}] (${q.selectionMode === 'multiple' ? '多选' : '单选'}) ${q.question} => ${ans || '待回答'}`
+          })
+          .join('\n')
+      : ''
+
+  return [
+    '请深度拆解以下线下活动 Brief，以“客策一体 AE”的实战视角识别隐含诉求与缺失风险，并生成 4~6 个交互式人机对齐追问。',
+    '重要要求：每个对齐追问必须明确标注 `selectionMode`：',
+    '- `"single"`（单选，默认）：适用于互斥决策、二选一、是否包含、口径确认、唯一优先级等问题。',
+    '- `"multiple"`（多选）：仅适用于允许同时叠加组合多个选项的问题（例如同时选择多项互动玩法或多类物料）。',
+    '- 选项文案保持精炼（建议 8~24 字），便于卡片快速点选。',
+    '',
+    `项目名称：${project.name}`,
+    `活动类型：${EVENT_DOMAIN_PRESETS[project.eventType].label}`,
+    `城市与场地：${project.city} / ${project.venueType} / ${project.venueAreaSqm}㎡`,
+    `预算范围：¥${project.budgetMin} ~ ¥${project.budgetMax}`,
+    `目标开展日：${project.targetDate || '待定'}`,
+    '',
+    '【原始 Brief】',
+    project.brief.rawText || '（暂无文本，请基于项目基础信息提出最核心的追问）',
+    existingAnswers
+      ? `\n【当前已有对齐追问与回答（如本次仅为局部补充/微调，请尽量保留已回答项）】\n${existingAnswers}`
+      : '',
+    extraInstruction ? `\n【本次 AE 特别指令】\n${extraInstruction}` : '',
+    '',
+    '请严格输出以下 JSON 结构：',
+    '```json',
+    JSON.stringify(
+      {
+        decoded: {
+          summary: '一句话精准提炼核心命题',
+          businessGoals: ['商业目标1', '商业目标2'],
+          kpis: ['量化KPI1'],
+          audienceProfile: '核心受众画像',
+          coreSellingPoints: ['核心卖点1'],
+          mandatories: ['明确必选项1'],
+          constraints: ['场地/时间/预算/品牌红线约束'],
+          implicitNeeds: ['客户没明说但执行极其关键的隐含诉求'],
+          missingGaps: ['必须追问的关键信息缺口']
+        },
+        alignmentQuestions: [
+          {
+            id: 'aq-1',
+            category: '分类（预算边界/结构复用/互动转化/物业红线）',
+            question: '明确、可直接决策的问题',
+            rationale: '为什么该问题会直接影响创意和报价',
+            selectionMode: 'single',
+            suggestedOptions: ['建议选项A', '建议选项B', '待向客户确认'],
+            selectedOptions: [],
+            customAnswer: '',
+            status: 'pending'
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    '```'
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n')
+}
+
+export function buildStrategyResearchPrompt(project: Project, extraInstruction?: string): string {
+  const alignedContext = project.brief.alignmentQuestions
+    .map((q) => {
+      const answer = [...q.selectedOptions, q.customAnswer].filter(Boolean).join('；')
+      return `- [${q.category}] ${q.question} => ${answer || '未填写'}`
+    })
+    .join('\n')
+
+  return [
+    '请动用你的研究与联网搜索工具，完成本次线下活动的多套策略创意提案：',
+    '1. 检索近 2 年同类优秀线下快闪/巡展/展位案例与视觉材质参考（提供真实案例标题、来源名称、借鉴亮点，如有可访问链接/图片直链请一并给出）。',
+    '2. 基于客户大脑与已对齐 Brief，并行产出 3 套差异化策略方向（方向 A 强出片主推、方向 B 强体验转化、方向 C 轻量高复用），每套包含空间分区（含工艺提示）、互动机制、UGC 传播钩子与预算/物业可行性排雷。',
+    '3. 为主推方向 A 输出一份 7~8 页广告公司专业提案 PPT 大纲（含每页标题、核心观点、要点、排版建议、视觉提示、演讲口播备注）。',
+    '',
+    `项目：${project.name}（${EVENT_DOMAIN_PRESETS[project.eventType].label}，${project.venueAreaSqm}㎡，预算 ¥${project.budgetMin}-${project.budgetMax}，城市 ${project.city}）`,
+    `AE 私下补充：${project.brief.privateNotes || '无'}`,
+    alignedContext ? `人机对齐结论：\n${alignedContext}` : '',
+    extraInstruction ? `本次特别指令：${extraInstruction}` : '',
+    '',
+    '请严格输出以下 JSON 结构（```json ... ```）：',
+    '```json',
+    JSON.stringify(
+      {
+        strategies: [
+          {
+            id: 'dir-a',
+            label: '方向 A · 推荐主推',
+            title: '方案标题',
+            positioningTag: '定位标签',
+            insight: '受众洞察',
+            bigIdea: 'Big Idea 核心创意',
+            slogan: '活动 Slogan',
+            visualDirection: '视觉与材质定调',
+            toneKeywords: ['关键词1', '关键词2'],
+            budgetFitScore: 90,
+            budgetFitComment: '预算控制评估',
+            feasibilityNotes: ['物业/工期排雷点1'],
+            spatialZones: [
+              {
+                id: 'z-1',
+                name: '分区名称',
+                areaRatio: '25%',
+                purpose: '功能目标',
+                keyVisualElement: '视觉锚点',
+                craftHint: '建议工艺材质'
+              }
+            ],
+            interactionMechanics: ['互动步骤1'],
+            viralHooks: ['传播钩子1'],
+            isPrimary: true
+          }
+        ],
+        references: [
+          {
+            id: 'ref-1',
+            type: 'case_study',
+            title: '案例或参考图标题',
+            sourceName: '来源站点（如 ArchDaily / Behance / 数英）',
+            sourceUrl: 'https://...',
+            imageUrl: '',
+            category: 'spatial',
+            highlights: ['核心借鉴亮点1', '核心借鉴亮点2'],
+            tags: ['标签1', '标签2'],
+            linkedZone: '关联空间分区名称',
+            isStarred: false
+          }
+        ],
+        deckSlides: [
+          {
+            id: 'slide-1',
+            orderIndex: 0,
+            slideType: '封面页',
+            title: '页面标题',
+            subtitle: '副标题',
+            keyMessage: '一句话核心观点',
+            bullets: ['要点1', '要点2'],
+            layoutHint: '排版建议',
+            visualNotes: '画面建议',
+            speakerNotes: '口播备注',
+            referenceIds: ['ref-1']
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    '```'
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function buildExecutionPlanPrompt(
+  project: Project,
+  directionId?: string,
+  extraInstruction?: string
+): string {
+  const dir =
+    project.strategies.find((s) => s.id === directionId) ||
+    project.strategies.find((s) => s.isPrimary) ||
+    project.strategies[0]
+
+  const adoptedNodes = project.mindmap.nodes
+    .filter((n) => n.adopted && n.parentId !== null)
+    .map((n) => `- [${n.category}] ${n.title}: ${n.detail}${n.costTag ? ` (${n.costTag})` : ''}`)
+    .join('\n')
+
+  return [
+    '请把以下选定策略及已采纳的思维导图节点，结构化拆解为可直接推进的「初始物料与空间点位清单」「初始报价估算表」「初步倒排框架」。',
+    `预算红线：¥${project.budgetMin} ~ ¥${project.budgetMax}；场地面积：${project.venueAreaSqm}㎡；场景：${EVENT_DOMAIN_PRESETS[project.eventType].label}；开展日：${project.targetDate || '待定'}`,
+    dir ? `主推策略：${dir.title}\nBig Idea：${dir.bigIdea}` : `原始 Brief：${project.brief.rawText}`,
+    adoptedNodes ? `当前思维导图已采纳分支（含跨方案融合与 AE 局部微调）：\n${adoptedNodes}` : '',
+    extraInstruction ? `本次特别指令：${extraInstruction}` : '',
+    '',
+    '请严格输出以下 JSON 结构（```json ... ```）：',
+    '```json',
+    JSON.stringify(
+      {
+        summaryNotes: '整体预算配比与落地关键说明',
+        materials: [
+          {
+            id: 'mat-1',
+            zoneName: '所属分区',
+            itemName: '物料/结构名称',
+            category: '主体结构',
+            dimensions: '尺寸参考',
+            craftSpec: '建议材质工艺',
+            quantity: 1,
+            unit: '套',
+            reusable: false,
+            leadTimeDays: 10,
+            estimatedUnitPrice: 35000,
+            notes: '执行备注'
+          }
+        ],
+        budgetItems: [
+          {
+            id: 'bud-1',
+            category: '科目分类',
+            name: '费用项目',
+            spec: '规格说明',
+            quantity: 1,
+            unit: '项',
+            unitPriceMin: 20000,
+            unitPriceMax: 25000,
+            priority: 'must',
+            notes: ''
+          }
+        ],
+        milestones: [
+          {
+            id: 'ms-1',
+            phase: '阶段名称',
+            title: '里程碑任务',
+            daysBeforeEvent: 25,
+            ownerRole: 'AE + 设计',
+            deliverable: '核心交付物',
+            riskWarning: '风险提示'
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    '```'
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function buildCreativeRefinePrompt(
+  project: Project,
+  targetTitle: string,
+  targetDetail: string,
+  instruction: string,
+  expandChildren?: boolean
+): string {
+  return [
+    `请针对项目「${project.name}」（${EVENT_DOMAIN_PRESETS[project.eventType].label}，${project.venueAreaSqm}㎡）的以下思维导图节点进行精准深化或调整：`,
+    `原节点标题：${targetTitle}`,
+    `原节点内容：${targetDetail}`,
+    `AE 调整指令：${instruction}`,
+    expandChildren ? '同时请在该节点下拆解扩写出 2~3 个可执行的细分子节点放入 children 数组。' : '',
+    '',
+    '请严格输出 JSON（```json ... ```）：',
+    '```json',
+    JSON.stringify(
+      {
+        title: '优化后的精炼节点标题',
+        detail: '优化后的具体执行与创意细节（含工艺/体验/成本考量）',
+        costTag: '成本评估标签（如：可控/已降本25%/重点投入）',
+        children: expandChildren
+          ? [{ title: '子节点标题', detail: '具体落地细节', costTag: '可控' }]
+          : []
+      },
+      null,
+      2
+    ),
+    '```'
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function extractJsonFromText(raw: string): unknown {
+  const fencedMatches = [...raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)]
+  for (const m of fencedMatches.reverse()) {
+    try {
+      return JSON.parse(m[1].trim())
+    } catch {
+      // try next fenced block
+    }
+  }
+
+  const trimmed = raw.trim()
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    const firstBrace = trimmed.indexOf('{')
+    const lastBrace = trimmed.lastIndexOf('}')
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1))
+    }
+    throw new Error('无法从 Agent 输出中解析有效 JSON 结构')
+  }
+}
+
+/**
+ * Normalize common optional/missing fields from real LLM outputs before Zod validation.
+ */
+export function normalizeBriefDecodeOutput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw
+  const obj = raw as Record<string, unknown>
+  const dec = (obj.decoded || {}) as Record<string, unknown>
+
+  const toStringArray = (val: unknown): string[] =>
+    Array.isArray(val) ? val.map((v) => String(v || '').trim()).filter(Boolean) : []
+
+  const decoded = {
+    summary: String(dec.summary || ''),
+    businessGoals: toStringArray(dec.businessGoals),
+    kpis: toStringArray(dec.kpis),
+    audienceProfile: String(dec.audienceProfile || ''),
+    coreSellingPoints: toStringArray(dec.coreSellingPoints),
+    mandatories: toStringArray(dec.mandatories),
+    constraints: toStringArray(dec.constraints),
+    implicitNeeds: toStringArray(dec.implicitNeeds),
+    missingGaps: toStringArray(dec.missingGaps)
+  }
+
+  const alignmentQuestions = Array.isArray(obj.alignmentQuestions)
+    ? obj.alignmentQuestions.map((q, idx) => {
+        const item = (q || {}) as Record<string, unknown>
+        const question = String(item.question || `待确认问题 ${idx + 1}`)
+        const selectedOptions = toStringArray(item.selectedOptions)
+        const rawMode = String(item.selectionMode || '').toLowerCase()
+        const inferredMulti = /多选|可多选|哪些|组合|叠加|同时包含|分别需要|均需/.test(question)
+        const selectionMode: 'single' | 'multiple' =
+          rawMode === 'multiple' || rawMode === 'multi'
+            ? 'multiple'
+            : rawMode === 'single'
+              ? 'single'
+              : selectedOptions.length > 1 || inferredMulti
+                ? 'multiple'
+                : 'single'
+
+        const status =
+          item.status === 'answered' || item.status === 'ask_client' ? item.status : 'pending'
+
+        return {
+          id: String(item.id || `aq-${Date.now()}-${idx}`),
+          category: String(item.category || '关键确认'),
+          question,
+          rationale: String(item.rationale || ''),
+          selectionMode,
+          suggestedOptions: toStringArray(item.suggestedOptions),
+          selectedOptions: selectionMode === 'single' ? selectedOptions.slice(0, 1) : selectedOptions,
+          customAnswer: String(item.customAnswer || ''),
+          status
+        }
+      })
+    : []
+
+  return { decoded, alignmentQuestions }
+}
+
+export function normalizeStrategyOutput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw
+  const obj = raw as Record<string, unknown>
+
+  const strategies = Array.isArray(obj.strategies)
+    ? obj.strategies.map((s, idx) => {
+        const item = (s || {}) as Record<string, unknown>
+        const zones = Array.isArray(item.spatialZones)
+          ? item.spatialZones.map((z, zi) => {
+              const zo = (z || {}) as Record<string, unknown>
+              return {
+                id: String(zo.id || `z-${idx}-${zi}`),
+                name: String(zo.name || `分区 ${zi + 1}`),
+                areaRatio: String(zo.areaRatio || '25%'),
+                purpose: String(zo.purpose || ''),
+                keyVisualElement: String(zo.keyVisualElement || ''),
+                craftHint: String(zo.craftHint || '标准阻燃木作/模块工艺')
+              }
+            })
+          : []
+        return {
+          id: String(item.id || `dir-${Date.now()}-${idx}`),
+          label: String(item.label || `方向 ${String.fromCharCode(65 + idx)}`),
+          title: String(item.title || `创意方向 ${idx + 1}`),
+          positioningTag: String(item.positioningTag || '综合创意方向'),
+          insight: String(item.insight || ''),
+          bigIdea: String(item.bigIdea || ''),
+          slogan: String(item.slogan || ''),
+          visualDirection: String(item.visualDirection || ''),
+          toneKeywords: Array.isArray(item.toneKeywords) ? item.toneKeywords.map(String) : [],
+          budgetFitScore: Math.min(100, Math.max(1, Number(item.budgetFitScore) || 88)),
+          budgetFitComment: String(item.budgetFitComment || ''),
+          feasibilityNotes: Array.isArray(item.feasibilityNotes)
+            ? item.feasibilityNotes.map(String)
+            : [],
+          spatialZones: zones,
+          interactionMechanics: Array.isArray(item.interactionMechanics)
+            ? item.interactionMechanics.map(String)
+            : [],
+          viralHooks: Array.isArray(item.viralHooks) ? item.viralHooks.map(String) : [],
+          isPrimary: idx === 0
+        }
+      })
+    : []
+
+  const validCats = new Set(['spatial', 'facade', 'interaction', 'lighting', 'graphic'])
+  const references = Array.isArray(obj.references)
+    ? obj.references.map((r, idx) => {
+        const item = (r || {}) as Record<string, unknown>
+        const cat = String(item.category || 'spatial')
+        return {
+          id: String(item.id || `ref-${Date.now()}-${idx}`),
+          type: item.type === 'visual_ref' || item.type === 'ai_concept' ? item.type : 'case_study',
+          title: String(item.title || `行业参考案例 ${idx + 1}`),
+          sourceName: String(item.sourceName || '公开案例调研'),
+          sourceUrl: String(item.sourceUrl || ''),
+          imageUrl: String(item.imageUrl || ''),
+          localAssetUrl: '',
+          localImagePath: '',
+          category: validCats.has(cat) ? cat : 'spatial',
+          highlights: Array.isArray(item.highlights) ? item.highlights.map(String) : [],
+          tags: Array.isArray(item.tags) ? item.tags.map(String) : [],
+          linkedZone: String(item.linkedZone || ''),
+          isStarred: Boolean(item.isStarred)
+        }
+      })
+    : []
+
+  const deckSlides = Array.isArray(obj.deckSlides)
+    ? obj.deckSlides.map((d, idx) => {
+        const item = (d || {}) as Record<string, unknown>
+        return {
+          id: String(item.id || `slide-${Date.now()}-${idx}`),
+          orderIndex: typeof item.orderIndex === 'number' ? item.orderIndex : idx,
+          slideType: String(item.slideType || `第 ${idx + 1} 页`),
+          title: String(item.title || `提案页面 ${idx + 1}`),
+          subtitle: String(item.subtitle || ''),
+          keyMessage: String(item.keyMessage || ''),
+          bullets: Array.isArray(item.bullets) ? item.bullets.map(String) : [],
+          layoutHint: String(item.layoutHint || '标准图文双栏排版'),
+          visualNotes: String(item.visualNotes || ''),
+          speakerNotes: String(item.speakerNotes || ''),
+          referenceIds: Array.isArray(item.referenceIds) ? item.referenceIds.map(String) : []
+        }
+      })
+    : []
+
+  return { strategies, references, deckSlides }
+}
+
+export function normalizeExecutionOutput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw
+  const obj = raw as Record<string, unknown>
+  return {
+    summaryNotes: String(obj.summaryNotes || ''),
+    materials: Array.isArray(obj.materials)
+      ? obj.materials.map((m, idx) => {
+          const item = (m || {}) as Record<string, unknown>
+          return {
+            id: String(item.id || `mat-${Date.now()}-${idx}`),
+            zoneName: String(item.zoneName || '主展区'),
+            itemName: String(item.itemName || `物料项 ${idx + 1}`),
+            category: String(item.category || '空间制作'),
+            dimensions: String(item.dimensions || '待现场复尺'),
+            craftSpec: String(item.craftSpec || '标准阻燃工艺'),
+            quantity: Math.max(1, Number(item.quantity) || 1),
+            unit: String(item.unit || '套'),
+            reusable: Boolean(item.reusable),
+            leadTimeDays: Math.max(1, Number(item.leadTimeDays) || 7),
+            estimatedUnitPrice: Math.max(0, Number(item.estimatedUnitPrice) || 0),
+            notes: String(item.notes || '')
+          }
+        })
+      : [],
+    budgetItems: Array.isArray(obj.budgetItems)
+      ? obj.budgetItems.map((b, idx) => {
+          const item = (b || {}) as Record<string, unknown>
+          const priority =
+            item.priority === 'recommended' || item.priority === 'optional'
+              ? item.priority
+              : 'must'
+          return {
+            id: String(item.id || `bud-${Date.now()}-${idx}`),
+            category: String(item.category || '执行制作'),
+            name: String(item.name || `费用项 ${idx + 1}`),
+            spec: String(item.spec || ''),
+            quantity: Math.max(1, Number(item.quantity) || 1),
+            unit: String(item.unit || '项'),
+            unitPriceMin: Math.max(0, Number(item.unitPriceMin) || 0),
+            unitPriceMax: Math.max(0, Number(item.unitPriceMax) || Number(item.unitPriceMin) || 0),
+            priority,
+            notes: String(item.notes || '')
+          }
+        })
+      : [],
+    milestones: Array.isArray(obj.milestones)
+      ? obj.milestones.map((ms, idx) => {
+          const item = (ms || {}) as Record<string, unknown>
+          return {
+            id: String(item.id || `ms-${Date.now()}-${idx}`),
+            phase: String(item.phase || '筹备阶段'),
+            title: String(item.title || `里程碑 ${idx + 1}`),
+            daysBeforeEvent: Math.max(0, Number(item.daysBeforeEvent) || 0),
+            ownerRole: String(item.ownerRole || 'AE'),
+            deliverable: String(item.deliverable || ''),
+            riskWarning: String(item.riskWarning || '')
+          }
+        })
+      : []
+  }
+}

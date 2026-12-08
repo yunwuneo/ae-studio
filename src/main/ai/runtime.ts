@@ -1,0 +1,1230 @@
+import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
+import type {
+  AICapability,
+  AIProviderKind,
+  AgentRunRecord,
+  AgentStreamEvent,
+  AgentStreamPayload,
+  AlignmentQuestion,
+  BudgetItem,
+  DeckSlide,
+  DecodedBrief,
+  MaterialItem,
+  MindmapNodeItem,
+  Project,
+  ProviderDetectionResult,
+  ProviderTestResult,
+  ReferenceItem,
+  RunAgentTaskInput,
+  StrategyDirection,
+  TimelineMilestone
+} from '../../shared/types'
+import type { ResearchService } from '../research/research'
+import { buildMindmapFromDirection } from '../storage/seed'
+import type { LocalWorkspaceStore } from '../storage/store'
+import { AntigravityAdapter } from './adapters/antigravity'
+import { CodexAdapter } from './adapters/codex'
+import { DirectOpenAICompatAdapter, ExtensibleCliAdapter } from './adapters/extensible'
+import {
+  BriefDecodeOutputSchema,
+  CreativeRefineOutputSchema,
+  ExecutionPlanOutputSchema,
+  StrategyResearchOutputSchema,
+  buildBriefDecodePrompt,
+  buildCreativeRefinePrompt,
+  buildExecutionPlanPrompt,
+  buildStrategyResearchPrompt,
+  buildSystemInstruction,
+  extractJsonFromText,
+  normalizeBriefDecodeOutput,
+  normalizeExecutionOutput,
+  normalizeStrategyOutput
+} from './prompts'
+import type { AIProviderAdapter } from './types'
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export class AIRuntimeService {
+  private readonly adapters: Map<AIProviderKind, AIProviderAdapter>
+  private readonly activeControllers = new Map<string, AbortController>()
+
+  constructor(
+    private readonly store: LocalWorkspaceStore,
+    private readonly research: ResearchService,
+    private readonly onStreamEvent: (event: AgentStreamEvent) => void
+  ) {
+    const list: AIProviderAdapter[] = [
+      new AntigravityAdapter(),
+      new CodexAdapter(),
+      new ExtensibleCliAdapter('local-claude-code', 'Claude Code (本地 Agent · 预留)', ['claude']),
+      new ExtensibleCliAdapter('local-kimi-code', 'Kimi Code (本地 Agent · 预留)', ['kimi']),
+      new DirectOpenAICompatAdapter(
+        'api-openai-compat',
+        'OpenAI 兼容 API (DeepSeek / 通义 / OpenRouter)'
+      ),
+      new DirectOpenAICompatAdapter('api-anthropic', 'Anthropic Claude API'),
+      new DirectOpenAICompatAdapter('api-gemini', 'Google Gemini API'),
+      new DirectOpenAICompatAdapter('api-image', '独立生图模型 API (Imagen / GPT-Image / Flux)')
+    ]
+    this.adapters = new Map(list.map((a) => [a.kind, a]))
+  }
+
+  public async detectAllProviders(): Promise<ProviderDetectionResult[]> {
+    const settings = this.store.getSettings()
+    const results: ProviderDetectionResult[] = []
+
+    for (const adapter of this.adapters.values()) {
+      const cfg = settings.providers[adapter.kind] || { kind: adapter.kind, enabled: false }
+      try {
+        results.push(await adapter.detect(cfg))
+      } catch (err) {
+        results.push({
+          kind: adapter.kind,
+          label: adapter.label,
+          category: adapter.category,
+          available: false,
+          statusMessage: err instanceof Error ? err.message : '探测异常'
+        })
+      }
+    }
+
+    results.push({
+      kind: 'builtin-demo',
+      label: 'AE Studio 内置本地推演引擎（离线预览兜底）',
+      category: 'builtin',
+      available: true,
+      statusMessage: '随时可用：当本机 Agent 或 API 暂未就绪时自动接管流程演示'
+    })
+
+    return results
+  }
+
+  public async testProvider(kind: AIProviderKind): Promise<ProviderTestResult> {
+    if (kind === 'builtin-demo') {
+      return { ok: true, latencyMs: 5, message: '内置离线推演引擎始终就绪' }
+    }
+    const adapter = this.adapters.get(kind)
+    if (!adapter) {
+      return { ok: false, latencyMs: 0, message: `未知引擎：${kind}` }
+    }
+    const settings = this.store.getSettings()
+    const cfg = settings.providers[kind] || { kind, enabled: false }
+    return adapter.testConnection(cfg, this.store.getDataDir())
+  }
+
+  public cancelRun(runId: string): boolean {
+    const ctrl = this.activeControllers.get(runId)
+    if (!ctrl) return false
+    ctrl.abort()
+    this.activeControllers.delete(runId)
+    return true
+  }
+
+  public async runTask(input: RunAgentTaskInput): Promise<{ run: AgentRunRecord; project: Project }> {
+    const project = this.store.getProject(input.projectId)
+    if (!project) {
+      throw new Error(`未找到项目：${input.projectId}`)
+    }
+    const client = this.store.getClient(project.clientId)
+    const settings = this.store.getSettings()
+    const workspaceDir = this.store.syncProjectContextFiles(project.id)
+    const assetsDir = this.store.getProjectAssetsDir(project.id)
+
+    const runId = `run-${Date.now()}`
+    const controller = new AbortController()
+    this.activeControllers.set(runId, controller)
+
+    const rule = settings.routing[input.capability]
+    const rawCandidates: AIProviderKind[] = [rule.primary, rule.fallback, 'builtin-demo']
+    const candidates: AIProviderKind[] = rawCandidates.filter(
+      (v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx
+    )
+
+    const capabilityTitles: Record<AICapability, string> = {
+      brief_decode: 'Brief 智能拆解与对齐追问',
+      strategy_research: '多套策略创意调研与提案生成',
+      creative_refine: input.expandChildren ? '导图节点扩写子节点' : '策略节点局部深化与优化',
+      visual_generate: '空间与视觉概念氛围图生成',
+      execution_plan: '初始报价、物料与倒排拆解'
+    }
+
+    const runRecord: AgentRunRecord = {
+      id: runId,
+      projectId: project.id,
+      capability: input.capability,
+      providerUsed: candidates[0],
+      title: capabilityTitles[input.capability],
+      instruction: input.instruction?.trim() || undefined,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      events: []
+    }
+
+    const emit = (partial: AgentStreamPayload): void => {
+      const evt: AgentStreamEvent = {
+        ...partial,
+        runId,
+        timestamp: new Date().toISOString()
+      }
+      // Stream every event live, but avoid persisting noisy token-level JSON/thinking chunks to disk
+      if (partial.type !== 'text_delta' && partial.type !== 'thinking') {
+        runRecord.events.push(evt)
+      }
+      this.onStreamEvent(evt)
+    }
+
+    this.store.recordRun(runRecord)
+
+    try {
+      emit({
+        type: 'status',
+        message: `已加载客户大脑与「${EVENT_DOMAIN_PRESETS[project.eventType].shortLabel}」领域预设`
+      })
+
+      let rawOutput: string | null = null
+      let generatedImagePath: string | undefined
+      let generatedAssetUrl: string | undefined
+      let usedProvider: AIProviderKind = 'builtin-demo'
+
+      const systemInstruction = buildSystemInstruction(project, client)
+      const prompt = this.buildPromptForTask(project, input)
+
+      for (const providerKind of candidates) {
+        if (providerKind === 'builtin-demo') {
+          usedProvider = 'builtin-demo'
+          break
+        }
+        const adapter = this.adapters.get(providerKind)
+        const cfg = settings.providers[providerKind]
+        if (!adapter || !cfg?.enabled) {
+          continue
+        }
+
+        const probe = await adapter.detect(cfg)
+        if (!probe.available) {
+          emit({
+            type: 'status',
+            message: `${adapter.label} 当前未就绪（${probe.statusMessage}），尝试下一路由通道…`
+          })
+          continue
+        }
+
+        try {
+          usedProvider = providerKind
+          runRecord.providerUsed = providerKind
+          const result = await adapter.run({
+            runId,
+            capability: input.capability,
+            workspaceDir,
+            assetsDir,
+            projectSlug: project.slug,
+            systemInstruction,
+            prompt,
+            modelOverride: rule.modelOverride,
+            config: cfg,
+            signal: controller.signal,
+            emit
+          })
+          rawOutput = result.rawOutput
+          generatedImagePath = result.generatedImagePath
+          generatedAssetUrl = result.generatedAssetUrl
+          break
+        } catch (err) {
+          if (controller.signal.aborted) {
+            throw err
+          }
+          emit({
+            type: 'status',
+            message: `${adapter.label} 执行未完成（${
+              err instanceof Error ? err.message : '未知错误'
+            }），自动切换后备通道…`
+          })
+        }
+      }
+
+      let updatedProject = project
+      let summary = ''
+
+      if (input.capability === 'visual_generate') {
+        const applied = await this.handleVisualGenerateResult(
+          project,
+          input,
+          assetsDir,
+          usedProvider,
+          generatedImagePath,
+          generatedAssetUrl,
+          rawOutput,
+          emit
+        )
+        updatedProject = this.store.updateProject(applied.project)
+        summary = applied.summary
+      } else if (rawOutput) {
+        try {
+          const parsed = extractJsonFromText(rawOutput)
+          const applied = this.applyStructuredOutput(project, input, parsed)
+          let nextProject = applied.project
+
+          if (input.capability === 'strategy_research' && nextProject.references.length > 0) {
+            emit({
+              type: 'tool_call',
+              toolName: 'reference_image_enricher',
+              summary: '正在为参考案例匹配并缓存网络参考图至本地项目目录…'
+            })
+            const enriched = await this.research.enrichReferencesWithVisuals(
+              nextProject.slug,
+              assetsDir,
+              nextProject.references,
+              `${nextProject.name} ${EVENT_DOMAIN_PRESETS[nextProject.eventType].shortLabel}`
+            )
+            nextProject = { ...nextProject, references: enriched }
+            emit({
+              type: 'tool_result',
+              toolName: 'reference_image_enricher',
+              summary: `已为 ${enriched.filter((r) => Boolean(r.localAssetUrl)).length}/${enriched.length} 条案例缓存本地高清参考图`
+            })
+          }
+
+          updatedProject = this.store.updateProject(nextProject)
+          summary = `${applied.summary}（引擎：${usedProvider}）`
+        } catch (parseErr) {
+          emit({
+            type: 'status',
+            message: `Agent 输出结构化校验未通过（${
+              parseErr instanceof Error ? parseErr.message : ''
+            }），已自动切换结构化补齐引擎。`
+          })
+          usedProvider = 'builtin-demo'
+          runRecord.providerUsed = 'builtin-demo'
+          const fallbackApplied = await this.runBuiltinStructuredFallback(
+            project,
+            input,
+            assetsDir,
+            emit
+          )
+          updatedProject = this.store.updateProject(fallbackApplied.project)
+          summary = `${fallbackApplied.summary}（结构化补齐）`
+        }
+      } else {
+        usedProvider = 'builtin-demo'
+        runRecord.providerUsed = 'builtin-demo'
+        const fallbackApplied = await this.runBuiltinStructuredFallback(
+          project,
+          input,
+          assetsDir,
+          emit
+        )
+        updatedProject = this.store.updateProject(fallbackApplied.project)
+        summary = `${fallbackApplied.summary}（内置推演引擎 + 实时网络参考图；连接本机 Antigravity / Codex 可解锁更深度调研）`
+      }
+
+      runRecord.status = 'completed'
+      runRecord.completedAt = new Date().toISOString()
+      runRecord.summary = summary
+      emit({ type: 'completed', summary })
+      this.store.recordRun(runRecord)
+      return { run: runRecord, project: updatedProject }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '任务执行失败'
+      runRecord.status = controller.signal.aborted ? 'cancelled' : 'failed'
+      runRecord.completedAt = new Date().toISOString()
+      runRecord.errorMessage = message
+      emit({ type: 'error', message })
+      this.store.recordRun(runRecord)
+      throw err
+    } finally {
+      this.activeControllers.delete(runId)
+    }
+  }
+
+  private async handleVisualGenerateResult(
+    project: Project,
+    input: RunAgentTaskInput,
+    assetsDir: string,
+    providerUsed: AIProviderKind,
+    generatedImagePath: string | undefined,
+    generatedAssetUrl: string | undefined,
+    rawOutput: string | null,
+    emit: (event: AgentStreamPayload) => void
+  ): Promise<{ project: Project; summary: string }> {
+    const promptText = input.instruction?.trim() || `${project.name} 空间概念氛围参考`
+
+    if (generatedImagePath && generatedAssetUrl) {
+      const ref: ReferenceItem = {
+        id: `ref-ai-${Date.now()}`,
+        type: 'ai_concept',
+        title: `AI 概念图 · ${input.linkedZone || promptText.slice(0, 26)}`,
+        sourceName: `AI 生图 (${providerUsed})`,
+        sourceUrl: '',
+        imageUrl: '',
+        localAssetUrl: generatedAssetUrl,
+        localImagePath: generatedImagePath,
+        category: 'spatial',
+        highlights: [rawOutput || promptText],
+        tags: ['AI概念渲染', input.linkedZone || '空间氛围'],
+        linkedZone: input.linkedZone || '',
+        isStarred: true
+      }
+      return {
+        project: {
+          ...project,
+          references: [ref, ...project.references]
+        },
+        summary: '已通过生图 API 生成空间概念氛围图并加入灵感参考板'
+      }
+    }
+
+    // Fallback when no image gen API is configured: search real open photography & cache locally
+    emit({
+      type: 'tool_call',
+      toolName: 'web_reference_search',
+      summary: `未配置独立生图 API，自动改为联网检索「${promptText}」高清空间参考图…`
+    })
+    const candidates = await this.research.searchWebReferences(promptText)
+    const pick = candidates[0]
+    if (pick) {
+      const dl = await this.research.downloadImageToAssets(
+        project.slug,
+        assetsDir,
+        pick.thumbnailUrl || pick.imageUrl
+      )
+      if (dl) {
+        emit({
+          type: 'tool_result',
+          toolName: 'web_reference_search',
+          summary: `已从 ${pick.sourceName} 缓存高清空间参考图`
+        })
+        const ref: ReferenceItem = {
+          id: `ref-web-${Date.now()}`,
+          type: 'visual_ref',
+          title: `${input.linkedZone ? `[${input.linkedZone}] ` : ''}${pick.title}`,
+          sourceName: pick.sourceName,
+          sourceUrl: pick.sourceUrl,
+          imageUrl: pick.imageUrl,
+          localAssetUrl: dl.localAssetUrl,
+          localImagePath: dl.localImagePath,
+          category: 'spatial',
+          highlights: [`围绕「${promptText}」匹配的空间与光影氛围参考`],
+          tags: ['网络参考图', ...pick.tags.slice(0, 3)],
+          linkedZone: input.linkedZone || '',
+          isStarred: true
+        }
+        return {
+          project: {
+            ...project,
+            references: [ref, ...project.references]
+          },
+          summary: '已联网检索并缓存高清视觉参考图至灵感板（配置独立生图 API 后可直接文生图）'
+        }
+      }
+    }
+
+    return {
+      project,
+      summary: '未配置独立生图 API 且当前网络未能拉取参考图，请在设置中配置生图 API 或稍后重试'
+    }
+  }
+
+  private buildPromptForTask(project: Project, input: RunAgentTaskInput): string {
+    switch (input.capability) {
+      case 'brief_decode':
+        return buildBriefDecodePrompt(project, input.instruction)
+      case 'strategy_research':
+        return buildStrategyResearchPrompt(project, input.instruction)
+      case 'execution_plan':
+        return buildExecutionPlanPrompt(project, input.directionId, input.instruction)
+      case 'creative_refine': {
+        const node = project.mindmap.nodes.find((n) => n.id === input.targetNodeId)
+        return buildCreativeRefinePrompt(
+          project,
+          node?.title || project.name,
+          node?.detail || '',
+          input.instruction || '请给出更具落地性价比与出片感的深化细节',
+          input.expandChildren
+        )
+      }
+      case 'visual_generate': {
+        const preset = EVENT_DOMAIN_PRESETS[project.eventType]
+        return [
+          `Architectural interior photography of a ${project.venueAreaSqm}sqm ${preset.shortLabel} exhibition pop-up installation.`,
+          `Brand / Project: ${project.name}.`,
+          input.linkedZone ? `Focus zone: ${input.linkedZone}.` : '',
+          `Scene requirement: ${input.instruction || 'minimalist high-craft spatial design, warm gallery lighting, photorealistic, editorial architectural photography, no text watermark'}`
+        ]
+          .filter(Boolean)
+          .join(' ')
+      }
+    }
+  }
+
+  private applyStructuredOutput(
+    project: Project,
+    input: RunAgentTaskInput,
+    parsed: unknown
+  ): { project: Project; summary: string } {
+    if (input.capability === 'brief_decode') {
+      const normalized = normalizeBriefDecodeOutput(parsed)
+      const data = BriefDecodeOutputSchema.parse(normalized)
+      return {
+        project: {
+          ...project,
+          brief: {
+            ...project.brief,
+            decoded: data.decoded,
+            alignmentQuestions: data.alignmentQuestions
+          }
+        },
+        summary: `已拆解 Brief 核心维度并生成 ${data.alignmentQuestions.length} 条人机对齐追问`
+      }
+    }
+
+    if (input.capability === 'strategy_research') {
+      const normalized = normalizeStrategyOutput(parsed)
+      const data = StrategyResearchOutputSchema.parse(normalized)
+      const strategies = data.strategies.map((s, idx) => ({
+        ...s,
+        isPrimary: idx === 0
+      }))
+      const primary = strategies[0]
+      return {
+        project: {
+          ...project,
+          stage: 'strategy',
+          strategies,
+          mindmap: buildMindmapFromDirection(primary),
+          references: data.references.length > 0 ? data.references : project.references,
+          deckSlides: data.deckSlides.length > 0 ? data.deckSlides : project.deckSlides
+        },
+        summary: `已生成 ${strategies.length} 套策略创意方向、思维导图与 ${data.deckSlides.length} 页提案大纲`
+      }
+    }
+
+    if (input.capability === 'execution_plan') {
+      const normalized = normalizeExecutionOutput(parsed)
+      const data = ExecutionPlanOutputSchema.parse(normalized)
+      return {
+        project: {
+          ...project,
+          stage: 'execution',
+          execution: {
+            ...data,
+            generatedFromDirectionId:
+              input.directionId || project.strategies.find((s) => s.isPrimary)?.id,
+            updatedAt: new Date().toISOString()
+          }
+        },
+        summary: `已拆解 ${data.materials.length} 项点位物料、${data.budgetItems.length} 项报价估算与 ${data.milestones.length} 个倒排里程碑`
+      }
+    }
+
+    if (input.capability === 'creative_refine' && input.targetNodeId) {
+      const data = CreativeRefineOutputSchema.parse(parsed)
+      const target = project.mindmap.nodes.find((n) => n.id === input.targetNodeId)
+      const nextNodes: MindmapNodeItem[] = project.mindmap.nodes.map((n) =>
+        n.id === input.targetNodeId
+          ? {
+              ...n,
+              title: data.title,
+              detail: data.detail,
+              costTag: data.costTag ?? n.costTag
+            }
+          : n
+      )
+
+      if (data.children.length > 0 && target) {
+        for (const [idx, ch] of data.children.entries()) {
+          nextNodes.push({
+            id: `node-ai-child-${Date.now()}-${idx}`,
+            parentId: target.id,
+            category: target.category === 'root' ? 'zone' : target.category,
+            title: ch.title,
+            detail: ch.detail,
+            costTag: ch.costTag,
+            adopted: true
+          })
+        }
+      }
+
+      return {
+        project: {
+          ...project,
+          mindmap: { nodes: nextNodes }
+        },
+        summary:
+          data.children.length > 0
+            ? `已深化节点「${data.title}」并扩写 ${data.children.length} 个子节点`
+            : `已完成节点「${data.title}」的 AI 深化更新`
+      }
+    }
+
+    return { project, summary: '已完成任务更新' }
+  }
+
+  private async runBuiltinStructuredFallback(
+    project: Project,
+    input: RunAgentTaskInput,
+    assetsDir: string,
+    emit: (event: AgentStreamPayload) => void
+  ): Promise<{ project: Project; summary: string }> {
+    const preset = EVENT_DOMAIN_PRESETS[project.eventType]
+
+    if (input.capability === 'brief_decode') {
+      emit({
+        type: 'thinking',
+        delta: `正在按「${preset.label}」维度拆解原始 Brief 与预算/场地约束…`
+      })
+      await delay(300)
+      emit({
+        type: 'tool_call',
+        toolName: 'brief_gap_radar',
+        summary: '扫描缺失场地参数、复用诉求与预算边界'
+      })
+      await delay(300)
+
+      const decoded: DecodedBrief = {
+        summary: `面向「${project.name}」的${preset.shortLabel}项目（${project.city}，约 ${project.venueAreaSqm}㎡），需在 ¥${(
+          project.budgetMin / 10000
+        ).toFixed(0)}-${(project.budgetMax / 10000).toFixed(0)} 万预算内兼顾品牌调性、现场互动转化与高可靠落地。`,
+        businessGoals: [
+          `打造符合${preset.shortLabel}特征的强视觉线下触点，提升自然进店率`,
+          '建立清晰的现场体验→留资/社媒分享→产品认知转化闭环',
+          '确保结构工艺与预算匹配，提前规避报馆审批与现场搭建风险'
+        ],
+        kpis: [
+          '现场有效互动体验人次达标且高峰期动线流畅不拥堵',
+          '社媒自然打卡内容曝光与品牌私域/线索留资双指标达成',
+          '100% 准时安全交付，无物业整改与超预算失控'
+        ],
+        audienceProfile: `${project.city}核心目标商圈/展馆高潜客群，注重第一眼视觉新鲜感与轻量互动参与感。`,
+        coreSellingPoints: [
+          '核心主推新品/方案的线下直观体验',
+          '区别于传统陈列的沉浸式品牌空间表达'
+        ],
+        mandatories: [
+          '输出 2~3 套不同策略切入点的创意方向供客户比选',
+          '附带可落地的初始报价框架、核心点位物料清单与关键排期节点'
+        ],
+        constraints: [
+          `场地规模约 ${project.venueAreaSqm}㎡（${project.venueType}）`,
+          `预算严格控制在 ¥${project.budgetMin.toLocaleString()} ~ ¥${project.budgetMax.toLocaleString()}`,
+          ...preset.criticalRisks.slice(0, 2)
+        ],
+        implicitNeeds: [
+          '客户既想要“出片惊艳”，又担心方案落地变形或后期频发增项',
+          '提案阶段同步展示工艺材质与落地排雷能力，能极大提升 AE 客策专业信任度'
+        ],
+        missingGaps: [
+          '未明确道具是否需要跨城二次复用或纯单站定制',
+          '未明确现场兼职执行人力、礼品本品采购是否包含在当前总预算内',
+          '未提供具体物业/展馆的限高、用电功率与夜间施工时段细则'
+        ]
+      }
+
+      const alignmentQuestions: AlignmentQuestion[] = [
+        {
+          id: `aq-${Date.now()}-1`,
+          category: '预算边界',
+          question: `当前 ¥${(project.budgetMax / 10000).toFixed(0)} 万预算上限内，是否包含现场兼职人员与伴手礼本品采购？`,
+          rationale: '人员与礼品会占用 12%~20% 总预算，直接决定主体结构搭建的资金天花板。',
+          selectionMode: 'single',
+          suggestedOptions: [
+            '不含，全额用于空间设计搭建与物料',
+            '包含基础核销兼职与定制包装',
+            '待向客户进一步确认'
+          ],
+          selectedOptions: [],
+          customAnswer: '',
+          status: 'pending'
+        },
+        {
+          id: `aq-${Date.now()}-2`,
+          category: '策略重心',
+          question: '客户老板和市场团队最看重以下哪一类结果（决定主推方向权重）？',
+          rationale: '打卡出片、深度试用、线索留资三者在小面积空间里需要明确主次配比。',
+          selectionMode: 'single',
+          suggestedOptions: [
+            '小红书/朋友圈打卡出片声量优先',
+            '产品深度体验与精准留资优先',
+            '高性价比模块化可复用结构优先'
+          ],
+          selectedOptions: [],
+          customAnswer: '',
+          status: 'pending'
+        },
+        {
+          id: `aq-${Date.now()}-3`,
+          category: '场地与合规',
+          question: '是否有明确的场地物业/展馆限制（限高、承重、户外防风、阻燃材质要求）？',
+          rationale: '前置对齐物理红线可避免创意方案被物业一票否决。',
+          selectionMode: 'multiple',
+          suggestedOptions: [
+            '常规室内中庭（限高 4.0m / B1 阻燃）',
+            '含户外广场点位（需强防风防雨配重）',
+            '展馆特装（需提前 15 天报馆审图）'
+          ],
+          selectedOptions: [],
+          customAnswer: '',
+          status: 'pending'
+        },
+        {
+          id: `aq-${Date.now()}-4`,
+          category: '结构复用',
+          question: '本次活动主体结构是否有后续城市复用或二次返场计划？',
+          rationale: '决定首站采用定制木作精装还是模块化铝型材快装体系。',
+          selectionMode: 'single',
+          suggestedOptions: [
+            '单站追求极致视觉造型',
+            '需支持多城巡展快拆快装（高复用）',
+            '提供主推 + 高复用备选双方案'
+          ],
+          selectedOptions: [],
+          customAnswer: '',
+          status: 'pending'
+        }
+      ]
+
+      emit({
+        type: 'tool_result',
+        toolName: 'brief_gap_radar',
+        summary: `识别 3 项关键信息缺口，生成 ${alignmentQuestions.length} 张对齐问答卡`
+      })
+
+      return {
+        project: {
+          ...project,
+          brief: {
+            ...project.brief,
+            decoded,
+            alignmentQuestions
+          }
+        },
+        summary: `已完成 Brief 拆解并生成 ${alignmentQuestions.length} 张人机对齐问答卡`
+      }
+    }
+
+    if (input.capability === 'strategy_research') {
+      emit({
+        type: 'thinking',
+        delta: `正在结合客户档案与「${preset.label}」预设规划 3 套差异化策略方向…`
+      })
+      await delay(250)
+
+      const strategies: StrategyDirection[] = [
+        {
+          id: `dir-${Date.now()}-a`,
+          label: '方向 A · 推荐主推',
+          title: `${project.name.split('·')[0].trim()} · 强视觉地标体验站`,
+          positioningTag: '第一眼截流 · 高出片率社交打卡向',
+          insight:
+            '线下客流决策窗口不足 3 秒，只有高辨识度立体建筑锚点 + 低门槛互动钩子，才能把路人瞬间转化为深度参与者。',
+          bigIdea: `围绕 ${project.venueAreaSqm}㎡ 打造「通透模块化感官驿站」，以强辨识度门头造型截流，引导顾客完成“打卡→核心产品体验→扫码领礼”3 分钟黄金动线。`,
+          slogan: '一眼入戏，步步成片',
+          visualDirection:
+            '建筑感立体框架 + 2700K/4000K 分层重点布光 + 哑光质感材质对比，避免廉价反光喷绘。',
+          toneKeywords: ['强记忆门头', '黄金打卡机位', '低门槛转化', '质感控本'],
+          budgetFitScore: 92,
+          budgetFitComment: `主结构聚焦门头与核心互动区，预算稳控在 ¥${(
+            project.budgetMin / 10000
+          ).toFixed(0)}-${(project.budgetMax / 10000).toFixed(0)} 万区间。`,
+          feasibilityNotes: preset.criticalRisks.slice(0, 2),
+          spatialZones: preset.typicalZones.slice(0, 4).map((z, idx) => ({
+            id: `z-a-${idx}`,
+            name: z,
+            areaRatio: idx === 0 ? '25%' : idx === 1 ? '30%' : idx === 2 ? '25%' : '20%',
+            purpose: `承载${preset.shortLabel}核心客流转化环节 0${idx + 1}`,
+            keyVisualElement:
+              idx === 0 ? '高辨识度立体发光门头与框景装置' : '聚焦产品体验与打卡出片的视觉焦点',
+            craftHint:
+              project.eventType === 'roadshow'
+                ? '模块化铝型材快装框架 + 抗磕碰烤漆板'
+                : '阻燃木作烤漆 + 亚克力发光字 + 高显指轨道射灯'
+          })),
+          interactionMechanics: [
+            '【入口破冰】扫码关注/留资即领高颜值任务卡与品牌定制小礼',
+            '【核心体验】60秒直观产品上手体验/试玩，强化记忆点',
+            '【裂变核销】带指定话题发小红书/朋友圈即时解锁高价值限定礼遇'
+          ],
+          viralHooks: [
+            '预埋 1 个自带柔和补光与构图框景的“零废片”黄金机位',
+            '高颜值便携留存物料提升二次露出与自然传播率'
+          ],
+          isPrimary: true
+        },
+        {
+          id: `dir-${Date.now()}-b`,
+          label: '方向 B · 深度体验向',
+          title: '深度交互实验室 · 场景化产品评测角',
+          positioningTag: '强产品说服力 · 留资与销售转化向',
+          insight:
+            '当用户愿意亲手对比、测试并获得定制化反馈时，线下停留时间会拉长 2 倍以上，线索质量与当场转化率显著提高。',
+          bigIdea:
+            '将展区转化为开放式“品牌体验工坊”，通过趣味盲测/挑战赛让目标受众直观感知核心卖点并沉淀高意向线索。',
+          slogan: '亲手验证，灵感落地',
+          visualDirection: '工业极简中岛台 + 清晰视觉信息层级 + 模块化陈列灯箱。',
+          toneKeywords: ['产品力放大', '精准获客', '沉浸中岛', '强互动留存'],
+          budgetFitScore: 88,
+          budgetFitComment: '需要预留部分预算给互动道具稳定性和现场讲解人员培训。',
+          feasibilityNotes: ['建议互动单轮控制在 90 秒内，避免周末高峰排队挤压通道'],
+          spatialZones: preset.typicalZones.slice(0, 3).map((z, idx) => ({
+            id: `z-b-${idx}`,
+            name: z,
+            areaRatio: idx === 1 ? '45%' : '27.5%',
+            purpose: '围绕产品核心卖点展开沉浸式演示与留资转化',
+            keyVisualElement: '开放式产品体验中岛与发光卖点信息墙',
+            craftHint: '标准化烤漆中岛展具 + UV软膜高亮灯箱'
+          })),
+          interactionMechanics: [
+            '3 题轻互动测试匹配专属推荐方案，生成个人结果卡',
+            '现场深度试玩/试用打卡，扫码留资参与整点礼盒抽取'
+          ],
+          viralHooks: ['极具对比感与体验真实感的现场实测短视频素材'],
+          isPrimary: false
+        },
+        {
+          id: `dir-${Date.now()}-c`,
+          label: '方向 C · 轻量高复用向',
+          title: '积木矩阵 · 极速拆装高复用空间方案',
+          positioningTag: '极速搭建 · 多站复用极致性价比',
+          insight:
+            '用标准化高质感模组替代一次性异形定制，把节省的 25% 搭建预算反哺给现场礼品与本地 KOC 传播，ROI 更高。',
+          bigIdea:
+            '以 4-6 组标准化高显指灯箱与快装铝架模块组合出灵活空间，适配室内外多种场地尺寸且支持多站循环使用。',
+          slogan: '轻装上阵，全城复刻',
+          visualDirection: '拉丝铝型材 + 磁吸可替换画面 + 极简画廊氛围光。',
+          toneKeywords: ['模块化复用', '快拆快装', '预算最优', '零浪费'],
+          budgetFitScore: 96,
+          budgetFitComment: `整体造价可压低至预算下限 ¥${(
+            project.budgetMin / 10000
+          ).toFixed(0)} 万附近，具备最强抗风险弹性。`,
+          feasibilityNotes: ['单夜 4-5 小时即可快速搭建完成，转场物流装车效率最高'],
+          spatialZones: [
+            {
+              id: 'z-c-0',
+              name: '模块化磁吸灯箱主视觉矩阵',
+              areaRatio: '40%',
+              purpose: '高亮度通透截流，支持不同城市/主题快速换画面',
+              keyVisualElement: '高低错落 4 联铝型材软膜灯箱',
+              craftHint: '重型模块化铝合金型材 + 阻燃 UV 软膜'
+            },
+            {
+              id: 'z-c-1',
+              name: '快拆中岛体验与接待一体台',
+              areaRatio: '60%',
+              purpose: '集成展示、互动、储物与核销，大幅精简结构件数量',
+              keyVisualElement: '集成滚轮航空箱式快装展台',
+              craftHint: '定制航空箱烤漆结构 + 内置储物抽屉'
+            }
+          ],
+          interactionMechanics: ['极简 2 步扫码互动：拍照发笔记 → 现场即刻核销领礼'],
+          viralHooks: ['省下的制作费可投入 20-30 位本地达人探店，放大线下声量'],
+          isPrimary: false
+        }
+      ]
+
+      const baseRefs: ReferenceItem[] = [
+        {
+          id: `ref-${Date.now()}-1`,
+          type: 'case_study',
+          title: `${preset.shortLabel}高坪效模块化门头与动线样板`,
+          sourceName: 'Openverse / 商业建筑案例',
+          sourceUrl: 'https://www.archdaily.com',
+          imageUrl: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          category: 'spatial',
+          highlights: [
+            `适合 ${project.venueAreaSqm}㎡ 空间的半开放式通透布局，满足商场/展馆视线规范`,
+            '立体框景与层次光影结合，手机直出高级感人像大片'
+          ],
+          tags: [preset.shortLabel, '空间造型', '高出片率'],
+          linkedZone: strategies[0].spatialZones[0]?.name || '',
+          isStarred: false,
+          accentGradient: 'from-slate-800 via-indigo-900/70 to-zinc-900'
+        },
+        {
+          id: `ref-${Date.now()}-2`,
+          type: 'visual_ref',
+          title: '高转化低门槛线下打卡 + 核销礼赠机制拆解',
+          sourceName: 'Openverse / 互动展陈参考',
+          sourceUrl: 'https://www.digitaling.com',
+          imageUrl: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          category: 'interaction',
+          highlights: [
+            '单轮体验控制在 3 分钟内，兼顾仪式感与高峰期客流吞吐',
+            '用高颜值实体留存物料激发自然 UGC 分享'
+          ],
+          tags: ['互动机制', '小红书裂变', '留资核销'],
+          linkedZone: strategies[0].spatialZones[1]?.name || '',
+          isStarred: false,
+          accentGradient: 'from-emerald-900 via-teal-800/70 to-slate-900'
+        },
+        {
+          id: `ref-${Date.now()}-3`,
+          type: 'visual_ref',
+          title: '线下快装抗磕碰材质与高显指布光工艺参考',
+          sourceName: 'Openverse / 灯光与材质工艺',
+          sourceUrl: 'https://www.behance.net',
+          imageUrl: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          category: 'lighting',
+          highlights: [
+            'Ra≥95 高显指暖白/中性光分区补光，避免打卡照片发青发灰',
+            '标准化模块节点大幅缩短夜间进场组装时间'
+          ],
+          tags: ['灯光材质', '模块化工艺', '控本避坑'],
+          linkedZone: strategies[0].spatialZones[2]?.name || '',
+          isStarred: false,
+          accentGradient: 'from-amber-900/80 via-stone-700 to-zinc-900'
+        }
+      ]
+
+      emit({
+        type: 'tool_call',
+        toolName: 'web_reference_search',
+        summary: `正在联网检索「${preset.shortLabel} · ${project.name}」真实参考图并缓存至本地…`
+      })
+      const references = await this.research.enrichReferencesWithVisuals(
+        project.slug,
+        assetsDir,
+        baseRefs,
+        `${project.name} ${preset.shortLabel}`
+      )
+      emit({
+        type: 'tool_result',
+        toolName: 'web_reference_search',
+        summary: `已为 ${references.filter((r) => Boolean(r.localAssetUrl)).length}/${references.length} 组灵感案例匹配并缓存本地高清参考图`
+      })
+
+      const primary = strategies[0]
+      const deckSlides: DeckSlide[] = [
+        {
+          id: `slide-${Date.now()}-1`,
+          orderIndex: 0,
+          slideType: '封面页',
+          title: `${project.name} · 创意策略与落地提案`,
+          subtitle: `${project.city} | ${preset.shortLabel} · ${project.venueAreaSqm}㎡`,
+          keyMessage: primary.bigIdea,
+          bullets: [`项目主题：${primary.title}`, `核心口号：${primary.slogan}`],
+          layoutHint: '全屏主视觉概念氛围图 + 极简标题信息区',
+          visualNotes: primary.visualDirection,
+          speakerNotes: '开场用一句话抛出主推概念，快速锚定客户对本场活动调性与价值的想象。',
+          referenceIds: [references[0].id]
+        },
+        {
+          id: `slide-${Date.now()}-2`,
+          orderIndex: 1,
+          slideType: 'Brief 解读与策略洞察',
+          title: '核心命题与人群洞察：如何花好每一分预算？',
+          subtitle: `基于 ${project.venueAreaSqm}㎡ 空间约束与客户核心 KPI 的精准破局`,
+          keyMessage: primary.insight,
+          bullets: project.brief.decoded?.businessGoals.slice(0, 3) || [
+            '高吸睛截流',
+            '强互动转化',
+            '预算与进度可控'
+          ],
+          layoutHint: '三栏策略洞察卡片 + 转化漏斗示意',
+          visualNotes: '清晰呈现场地尺寸、目标受众与 KPI 对应关系。',
+          speakerNotes: '向客户证明我们不仅听懂了明面需求，更预判到了现场坪效与物业合规痛点。',
+          referenceIds: []
+        },
+        {
+          id: `slide-${Date.now()}-3`,
+          orderIndex: 2,
+          slideType: '多套方向总览',
+          title: '三大创意方向对比：按声量、转化与复用维度灵活决策',
+          subtitle: '推荐「方向 A」作为核心主推，并备选深度转化与高复用思路',
+          keyMessage: '三套方案分别对应不同业务权重，支持跨方案模块自由组合融合。',
+          bullets: strategies.map(
+            (s) => `${s.label} · ${s.title}（预算契合度 ${s.budgetFitScore}分）`
+          ),
+          layoutHint: '三列对比矩阵卡片 + 底部预算与亮点标签',
+          visualNotes: '方向 A 使用主题色描边突出推荐。',
+          speakerNotes: '给客户清晰的选择框架，顺势聚焦到主推方向展开细节。',
+          referenceIds: []
+        },
+        {
+          id: `slide-${Date.now()}-4`,
+          orderIndex: 3,
+          slideType: '空间分区与动线',
+          title: `${project.venueAreaSqm}㎡ 空间分区规划与体验动线`,
+          subtitle: primary.visualDirection,
+          keyMessage: '把预算集中打在第一眼门头与核心互动节点，保证动线流畅且隐藏储物空间。',
+          bullets: primary.spatialZones.map((z) => `${z.name}（${z.areaRatio}）：${z.purpose}`),
+          layoutHint: '左平面分区示意 + 右材质工艺说明',
+          visualNotes: '引用空间与灯光材质参考图，帮助客户和 3D 设计师快速对齐画面。',
+          speakerNotes: '逐一讲解每个分区的坪效作用与工艺控本思路。',
+          referenceIds: [references[0].id, references[2].id]
+        },
+        {
+          id: `slide-${Date.now()}-5`,
+          orderIndex: 4,
+          slideType: '互动与传播闭环',
+          title: '互动玩法设计与社媒 UGC 传播钩子',
+          subtitle: '3 分钟高完成度互动链路，驱动自然拍照分享与留资转化',
+          keyMessage: '用低门槛破冰 + 高颜值实体留存物，撬动自然社媒传播。',
+          bullets: [...primary.interactionMechanics, ...primary.viralHooks],
+          layoutHint: '横向步骤流程图 + 互动道具视觉参考',
+          visualNotes: '标注单轮互动耗时与高峰期排队管控措施。',
+          speakerNotes: '强调互动设计既好玩又不卡顿，真实扛得住周末人流高峰。',
+          referenceIds: [references[1].id]
+        },
+        {
+          id: `slide-${Date.now()}-6`,
+          orderIndex: 5,
+          slideType: '预算与执行保障',
+          title: '初步预算框架、风险排雷与关键倒排节点',
+          subtitle: `预算锚定 ¥${(project.budgetMin / 10000).toFixed(0)}-${(
+            project.budgetMax / 10000
+          ).toFixed(0)} 万 · 客策一体全链路可控`,
+          keyMessage: '前置排雷报馆、阻燃/防风与工期风险，确保方案 1:1 还原落地。',
+          bullets: [`预算控制评估：${primary.budgetFitComment}`, ...primary.feasibilityNotes],
+          layoutHint: '左预算分配条 + 右关键里程碑时间轴',
+          visualNotes: '清晰写明预算包含项与不含项边界。',
+          speakerNotes: '收口推动客户当场确认方向与启动下一步 3D 深化。',
+          referenceIds: []
+        }
+      ]
+
+      return {
+        project: {
+          ...project,
+          stage: 'strategy',
+          strategies,
+          mindmap: buildMindmapFromDirection(primary),
+          references,
+          deckSlides
+        },
+        summary: `已生成 3 套差异化策略方向、交互思维导图、${references.length} 组带图案例参考与 ${deckSlides.length} 页提案大纲`
+      }
+    }
+
+    if (input.capability === 'execution_plan') {
+      emit({
+        type: 'thinking',
+        delta: '正在读取已采纳的思维导图节点与选定策略，映射为初始物料点位与报价科目…'
+      })
+      await delay(300)
+      emit({
+        type: 'tool_call',
+        toolName: 'cost_estimator',
+        summary: `核对 ¥${project.budgetMin}-${project.budgetMax} 预算红线与 ${preset.shortLabel} 工艺单价`
+      })
+      await delay(300)
+
+      const primary =
+        project.strategies.find((s) => s.id === input.directionId) ||
+        project.strategies.find((s) => s.isPrimary) ||
+        project.strategies[0]
+
+      const targetMid = Math.round((project.budgetMin + project.budgetMax) / 2)
+      const isReusableDefault = project.eventType === 'roadshow'
+
+      const adoptedZoneNodes = project.mindmap.nodes.filter(
+        (n) => n.adopted && n.category === 'zone' && n.parentId !== null && !n.title.includes('空间功能分区')
+      )
+
+      const materials: MaterialItem[] =
+        adoptedZoneNodes.length > 0
+          ? adoptedZoneNodes.map((node, idx) => ({
+              id: `mat-${Date.now()}-${idx}`,
+              zoneName: node.title,
+              itemName: `${node.title.replace(/\s*\(.*?\)/, '')} · 主体结构与视觉制作`,
+              category: idx === 0 ? '主体门头结构' : '功能分区展具',
+              dimensions: `按 ${project.venueAreaSqm}㎡ 现场复尺深化`,
+              craftSpec: node.detail.slice(0, 90),
+              quantity: 1,
+              unit: '套',
+              reusable: isReusableDefault || Boolean(node.costTag?.includes('复用')),
+              leadTimeDays: idx === 0 ? 10 : 7,
+              estimatedUnitPrice: Math.round((targetMid * 0.48) / Math.max(1, adoptedZoneNodes.length)),
+              notes: node.costTag ? `导图标注：${node.costTag}` : ''
+            }))
+          : (primary?.spatialZones || []).map((z, idx) => ({
+              id: `mat-${Date.now()}-${idx}`,
+              zoneName: z.name,
+              itemName: z.keyVisualElement || `${z.name}主结构制作`,
+              category: idx === 0 ? '主体门头结构' : '功能分区展具',
+              dimensions: `按 ${project.venueAreaSqm}㎡ 现场复尺深化`,
+              craftSpec: z.craftHint,
+              quantity: 1,
+              unit: '套',
+              reusable: isReusableDefault || idx > 0,
+              leadTimeDays: idx === 0 ? 10 : 7,
+              estimatedUnitPrice: Math.round(
+                (targetMid * 0.5) / Math.max(1, primary?.spatialZones.length || 3)
+              ),
+              notes: z.purpose
+            }))
+
+      materials.push({
+        id: `mat-${Date.now()}-print`,
+        zoneName: '全场导视与互动核销',
+        itemName: '打卡任务折页、平面延展画面与核销道具套组',
+        category: '平面印刷与互动道具',
+        dimensions: '多尺寸延展清单',
+        craftSpec: '特种纸印刷 + UV 亚克力导视 + 定制核销章/礼品袋',
+        quantity: 1,
+        unit: '批',
+        reusable: false,
+        leadTimeDays: 6,
+        estimatedUnitPrice: Math.round(targetMid * 0.08),
+        notes: '需提前 5 天打样签色'
+      })
+
+      const ratios = [0.09, 0.48, 0.1, 0.09, 0.07, 0.09, 0.08]
+      const budgetItems: BudgetItem[] = preset.budgetCategories.map((cat, idx) => {
+        const ratio = ratios[idx] ?? 0.08
+        const minVal = Math.round((project.budgetMin * ratio) / 500) * 500
+        const maxVal = Math.round((project.budgetMax * ratio) / 500) * 500
+        return {
+          id: `bud-${Date.now()}-${idx}`,
+          category: cat,
+          name: `${cat}（初始估算分项）`,
+          spec:
+            idx === 1
+              ? `按 ${project.venueAreaSqm}㎡ ${preset.shortLabel}标准精工核算`
+              : '常规执行标准配置',
+          quantity: 1,
+          unit: '项',
+          unitPriceMin: Math.max(2000, minVal),
+          unitPriceMax: Math.max(3000, maxVal),
+          priority: idx < 5 ? 'must' : 'recommended',
+          notes: idx === 6 ? '含报馆审图、保险及 5% 现场应急预备金' : ''
+        }
+      })
+
+      const milestones: TimelineMilestone[] = [
+        {
+          id: `ms-${Date.now()}-1`,
+          phase: '方案定稿',
+          title: '客户书面确认策略方向与预算边界',
+          daysBeforeEvent: 28,
+          ownerRole: 'AE（客策）',
+          deliverable: 'Contact Report 与方向确认函',
+          riskWarning: '定稿延期将直接压缩报馆与工厂生产周期'
+        },
+        {
+          id: `ms-${Date.now()}-2`,
+          phase: '踏勘深化',
+          title: '现场复尺踏勘 + 3D 效果图与施工图深化 + 材质小样确认',
+          daysBeforeEvent: 21,
+          ownerRole: 'AE + 空间设计',
+          deliverable: '施工图、电路图及材质样板确认',
+          riskWarning: '务必确认场地限高、货梯尺寸及配电负载'
+        },
+        {
+          id: `ms-${Date.now()}-3`,
+          phase: '报馆审批',
+          title: '向商场物业/展馆主场提交审图资料与保险单',
+          daysBeforeEvent: 15,
+          ownerRole: 'AE + 搭建工厂',
+          deliverable: '审图通过回执与进场施工证',
+          riskWarning: preset.criticalRisks[0] || '注意审图截止时间避免加急费'
+        },
+        {
+          id: `ms-${Date.now()}-4`,
+          phase: '生产打样',
+          title: '平面物料打样签色 + 工厂核心结构预搭建验收',
+          daysBeforeEvent: 5,
+          ownerRole: 'AE + 工厂项目经理',
+          deliverable: '工厂预搭验收照与发货装车清单',
+          riskWarning: '巡展/快闪务必检查模块拼接缝隙与漆面保护包装'
+        },
+        {
+          id: `ms-${Date.now()}-5`,
+          phase: '进场交付',
+          title: '现场进场搭建、灯光联调、清洁摆场与开展验收',
+          daysBeforeEvent: 1,
+          ownerRole: 'AE + 现场总控',
+          deliverable: '现场安全验收单与开市就绪确认',
+          riskWarning: '留足 2 小时应对现场偶发补漆或电路微调'
+        }
+      ]
+
+      emit({
+        type: 'tool_result',
+        toolName: 'cost_estimator',
+        summary: `已生成 ${materials.length} 项点位物料、${budgetItems.length} 项报价与 ${milestones.length} 个倒排节点`
+      })
+
+      return {
+        project: {
+          ...project,
+          stage: 'execution',
+          execution: {
+            summaryNotes: `已结合主推方案「${primary?.title || project.name}」与当前思维导图已采纳分支，自动拆解初始点位物料、预算估算区间与倒排框架。`,
+            materials,
+            budgetItems,
+            milestones,
+            generatedFromDirectionId: primary?.id,
+            updatedAt: new Date().toISOString()
+          }
+        },
+        summary: `已生成 ${materials.length} 项点位物料、${budgetItems.length} 项初始报价与 ${milestones.length} 个倒排节点`
+      }
+    }
+
+    if (input.capability === 'creative_refine' && input.targetNodeId) {
+      emit({
+        type: 'thinking',
+        delta: `正在结合指令「${input.instruction || '局部深化'}」优化当前策略节点…`
+      })
+      await delay(300)
+      const target = project.mindmap.nodes.find((n) => n.id === input.targetNodeId)
+      const nextNodes: MindmapNodeItem[] = project.mindmap.nodes.map((n) =>
+        n.id === input.targetNodeId
+          ? {
+              ...n,
+              detail: `${n.detail}\n【AI 深化】针对「${
+                input.instruction || '落地与出片优化'
+              }」：建议采用模块化底架 + 局部高质感面材替换，兼顾拍照细节与工期可控，并预留隐蔽检修与补货口。`,
+              costTag:
+                input.instruction?.includes('成本') || input.instruction?.includes('降本')
+                  ? '已优化降本约 25%'
+                  : '已深化落地细节'
+            }
+          : n
+      )
+
+      if (input.expandChildren && target) {
+        const baseCat = target.category === 'root' ? 'zone' : target.category
+        nextNodes.push(
+          {
+            id: `node-child-${Date.now()}-1`,
+            parentId: target.id,
+            category: baseCat,
+            title: `${target.title.slice(0, 10)} · 材质工艺细化`,
+            detail: '采用阻燃基层 + 哑光饰面防反光，边缘隐藏灯槽打柔光，工厂预拼装减少现场工时。',
+            costTag: '工艺可控',
+            adopted: true
+          },
+          {
+            id: `node-child-${Date.now()}-2`,
+            parentId: target.id,
+            category: 'viral',
+            title: `${target.title.slice(0, 10)} · 出片机位与转化锚点`,
+            detail: '地面设置隐蔽最佳拍照点位提示，旁边嵌入企微/小红书任务二维码牌提升顺手转化率。',
+            costTag: '高传播ROI',
+            adopted: true
+          }
+        )
+      }
+
+      return {
+        project: {
+          ...project,
+          mindmap: { nodes: nextNodes }
+        },
+        summary: input.expandChildren
+          ? `已深化节点「${target?.title || ''}」并扩写 2 个落地子节点`
+          : `已深化思维导图节点「${target?.title || '选中节点'}」`
+      }
+    }
+
+    return { project, summary: '任务已完成' }
+  }
+}
