@@ -1,10 +1,14 @@
+import fs from 'node:fs'
 import path from 'path'
+import { Readable } from 'node:stream'
 import { domainToUnicode, pathToFileURL } from 'url'
-import { BrowserWindow, Menu, app, nativeTheme, net, protocol, shell } from 'electron'
+import { BrowserWindow, Menu, app, nativeTheme, protocol, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
 import { AIRuntimeService } from './ai/runtime'
 import { registerIpcHandlers } from './ipc'
 import { ResearchService } from './research/research'
+import { RASTER_MIME_TYPES } from './research/safeFetch'
+import { isSinglePathSegment, LIBRARY_ASSET_NAMESPACE } from './storage/libraryFiles'
 import { LocalWorkspaceStore } from './storage/store'
 
 // Register custom local asset scheme before app.whenReady()
@@ -129,10 +133,28 @@ function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  const rendererFile = path.join(__dirname, '../renderer/index.html')
+  const appUrl = devUrl ? new URL(devUrl) : pathToFileURL(rendererFile)
+  const preventExternalNavigation = (event: { url: string; preventDefault(): void }) => {
+    try {
+      const target = new URL(event.url)
+      const isAppNavigation = devUrl
+        ? target.protocol === appUrl.protocol && target.origin === appUrl.origin
+        : target.protocol === 'file:' && target.host === appUrl.host && target.pathname === appUrl.pathname
+      if (isAppNavigation) return
+    } catch {
+      // Invalid navigation URLs are blocked as well.
+    }
+    event.preventDefault()
+  }
+  win.webContents.on('will-navigate', preventExternalNavigation)
+  win.webContents.on('will-redirect', preventExternalNavigation)
+
+  if (devUrl) {
+    win.loadURL(devUrl)
   } else {
-    win.loadFile(path.join(__dirname, '../renderer/index.html'))
+    win.loadFile(rendererFile)
   }
 
   return win
@@ -152,35 +174,60 @@ app.whenReady().then(() => {
   // Serve locally cached & AI-generated visual assets safely via:
   //   - ae-asset://local/<slug>/<file>  (preferred: avoids Chromium IDNA/Punycode mangling on Chinese slugs)
   //   - ae-asset://<slug>/<file>        (legacy saved URLs: decode Punycode hostname back to Unicode)
-  protocol.handle('ae-asset', (request) => {
+  protocol.handle('ae-asset', async (request) => {
+    const headers = new Headers({
+      'Content-Type': 'text/plain; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox"
+    })
+    const error = (message: string, status: number) =>
+      new Response(request.method === 'HEAD' ? null : message, { status, headers })
+
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      headers.set('Allow', 'GET, HEAD')
+      return error('Method not allowed', 405)
+    }
+    let file: fs.promises.FileHandle | undefined
     try {
       const url = new URL(request.url)
-      const segments = url.pathname
-        .split('/')
-        .filter(Boolean)
-        .map((s) => decodeURIComponent(s))
-
-      let slug = ''
-      let fileName = ''
-      if (url.hostname === 'local' && segments.length >= 2) {
-        slug = segments[0]
-        fileName = segments[segments.length - 1]
-      } else {
-        const rawHost = decodeURIComponent(url.hostname)
-        slug = domainToUnicode(rawHost) || rawHost
-        fileName = segments[segments.length - 1] || ''
+      const segments = url.pathname.slice(1).split('/').map(decodeURIComponent)
+      const isLocal = url.hostname === 'local'
+      if (url.protocol !== 'ae-asset:' || url.username || url.password || url.port ||
+          !url.pathname.startsWith('/') || segments.length !== (isLocal ? 2 : 1)) {
+        return error('Invalid asset URL', 400)
       }
-
-      if (!slug || !fileName) {
-        return new Response('Invalid asset path', { status: 400 })
+      const rawHost = decodeURIComponent(url.hostname)
+      const slug = isLocal ? segments[0] : domainToUnicode(rawHost) || rawHost
+      const fileName = segments[isLocal ? 1 : 0]
+      if (!isSinglePathSegment(slug) || !isSinglePathSegment(fileName) ||
+          (!isLocal && slug === LIBRARY_ASSET_NAMESPACE)) {
+        return error('Invalid asset path', 400)
       }
+      const contentType = RASTER_MIME_TYPES.get(path.extname(fileName).toLowerCase())
+      if (!contentType) return error('Unsupported asset type', 415)
+
       const filePath = store.resolveAssetFilePath(slug, fileName)
-      if (!filePath) {
-        return new Response('Asset not found', { status: 404 })
-      }
-      return net.fetch(pathToFileURL(filePath).toString())
-    } catch {
-      return new Response('Invalid asset URL', { status: 400 })
+      if (!filePath) return error('Asset not found', 404)
+      file = await fs.promises.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW)
+      const stat = await file.stat()
+      if (!stat.isFile()) return error('Asset not found', 404)
+      headers.set('Content-Type', contentType)
+      headers.set('Content-Length', String(stat.size))
+      if (slug === LIBRARY_ASSET_NAMESPACE) headers.set('Cache-Control', 'private, max-age=86400, immutable')
+      if (request.method === 'HEAD' || stat.size === 0) return new Response(null, { headers })
+      const stream = file.createReadStream({ end: stat.size - 1 })
+      const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { headers })
+      file = undefined
+      return response
+    } catch (failure) {
+      headers.delete('Content-Length')
+      headers.delete('Cache-Control')
+      headers.set('Content-Type', 'text/plain; charset=utf-8')
+      return (failure as NodeJS.ErrnoException).code
+        ? error('Asset not found', 404)
+        : error('Invalid asset URL', 400)
+    } finally {
+      await file?.close().catch(() => {})
     }
   })
 

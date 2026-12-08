@@ -71,13 +71,14 @@ export default function App(): React.ReactElement {
   // macOS & Windows global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector('[data-library-overlay]')) return
       const mod = e.metaKey || e.ctrlKey
       if (!mod) return
 
       if (e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setCommandPaletteOpen(true)
-      } else if (e.key.toLowerCase() === 'n') {
+      } else if (e.key.toLowerCase() === 'n' && (!e.shiftKey || navSection !== 'library')) {
         e.preventDefault()
         setNewProjectModalOpen(true)
       } else if (e.key === '\\') {
@@ -108,6 +109,7 @@ export default function App(): React.ReactElement {
   }, [
     activeProjectId,
     agentDrawerOpen,
+    navSection,
     setActiveStage,
     setAgentDrawerOpen,
     setCommandPaletteOpen,
@@ -124,14 +126,18 @@ export default function App(): React.ReactElement {
 
   if (!initialized) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#F7F7F5] dark:bg-[#141518] text-zinc-500 text-[13px]">
+      <div className="h-screen w-screen flex items-center justify-center bg-[#F7F7F5] dark:bg-[#141518] text-zinc-500 dark:text-zinc-400 text-[13px]">
         正在加载 AE Studio 工作空间…
       </div>
     )
   }
 
   return (
-    <div className="h-screen w-screen flex overflow-hidden bg-transparent text-zinc-900 dark:text-zinc-100">
+    <div
+      className="h-screen w-screen flex overflow-hidden bg-transparent text-zinc-900 dark:text-zinc-100"
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => event.preventDefault()}
+    >
       {/* Left Translucent macOS Sidebar */}
       {!sidebarCollapsed && <Sidebar />}
 
@@ -139,22 +145,22 @@ export default function App(): React.ReactElement {
       <div className="flex-1 min-w-0 h-full flex flex-col bg-[#F7F7F5] dark:bg-[#141518]">
         {/* Unified macOS Native Top Toolbar */}
         <header
-          className={`h-11 shrink-0 px-3.5 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/85 dark:bg-[#18191D]/90 backdrop-blur-md flex items-center justify-between gap-3 app-drag ${
-            sidebarCollapsed && platform === 'darwin' ? 'pl-[80px]' : ''
+          className={`h-11 shrink-0 pr-3.5 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/85 dark:bg-[#18191D]/90 backdrop-blur-md flex items-center justify-between gap-3 app-drag ${
+            sidebarCollapsed && platform === 'darwin' ? 'pl-[80px]' : 'pl-3.5'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
               title="切换侧边栏 (⌘\)"
-              className="app-no-drag w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              className="app-no-drag w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
               <PanelLeft className="w-4 h-4" />
             </button>
 
             {navSection === 'project-workspace' && activeProject ? (
               <div className="flex items-center gap-2 min-w-0">
-                <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:text-emerald-300 text-[11px] font-medium shrink-0">
+                <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 text-[11px] font-medium shrink-0">
                   {EVENT_DOMAIN_PRESETS[activeProject.eventType].shortLabel}
                 </span>
                 <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
@@ -185,7 +191,7 @@ export default function App(): React.ReactElement {
               <button
                 onClick={() => void window.aeStudio.openProjectFolder(activeProject.id)}
                 title="打开本地项目文件夹（含 Agent 上下文与导出文件）"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">本地目录</span>
@@ -240,15 +246,16 @@ export default function App(): React.ReactElement {
 
       {/* macOS Floating Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-2 pointer-events-none">
           {toasts.map((t) => (
             <div
               key={t.id}
+              role="status"
               onClick={() => dismissToast(t.id)}
               className="pointer-events-auto cursor-pointer flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-900/92 dark:bg-zinc-100/95 text-white dark:text-zinc-900 text-[12.5px] shadow-xl backdrop-blur-md"
             >
               {t.tone === 'error' ? (
-                <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 dark:text-rose-600" />
               ) : (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
               )}

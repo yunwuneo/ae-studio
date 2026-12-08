@@ -5,6 +5,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --ae-accent: #225d4e;
     --ae-accent-hover: #1b4b3e;
@@ -25,7 +26,11 @@
     background: transparent;
   }
 
-  .dark html,
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html.dark,
   .dark body,
   .dark #root {
     color: #f4f4f5;
@@ -66,4 +71,9 @@
 
 .react-flow__attribution {
   display: none;
+}
+
+@keyframes library-inspector-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
 }

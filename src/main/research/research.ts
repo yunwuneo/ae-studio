@@ -1,6 +1,5 @@
-import crypto from 'crypto'
-import fs from 'fs'
-import path from 'path'
+import { downloadSafeRasterImage } from './safeFetch'
+import { assetUrl, writeContentAddressedRaster } from '../storage/libraryFiles'
 import type { ReferenceCategory, ReferenceItem, WebReferenceCandidate } from '../../shared/types'
 
 const KEYWORD_MAP: Array<[RegExp, string]> = [
@@ -167,38 +166,16 @@ export class ResearchService {
     projectSlug: string,
     assetsDir: string,
     imageUrl: string
-  ): Promise<{ localImagePath: string; localAssetUrl: string } | null> {
+  ): Promise<{ imageUrl: string; localImagePath: string; localAssetUrl: string } | null> {
     if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return null
     try {
-      const resp = await fetch(imageUrl, {
-        headers: { 'User-Agent': 'AE-Studio/0.1' },
-        signal: AbortSignal.timeout(12000)
-      })
-      if (!resp.ok) return null
-
-      const ct = (resp.headers.get('content-type') || '').toLowerCase()
-      if (!ct.startsWith('image/')) return null
-
-      const buf = Buffer.from(await resp.arrayBuffer())
-      if (buf.length < 1024 || buf.length > 15 * 1024 * 1024) return null
-
-      const ext = ct.includes('png')
-        ? '.png'
-        : ct.includes('webp')
-          ? '.webp'
-          : ct.includes('gif')
-            ? '.gif'
-            : '.jpg'
-      const hash = crypto.createHash('sha1').update(imageUrl).digest('hex').slice(0, 12)
-      const fileName = `ref-${hash}${ext}`
-
-      fs.mkdirSync(assetsDir, { recursive: true })
-      const localImagePath = path.join(assetsDir, fileName)
-      fs.writeFileSync(localImagePath, buf)
+      const { buffer, ext } = await downloadSafeRasterImage(imageUrl)
+      const { fileName, filePath } = writeContentAddressedRaster(assetsDir, ext, buffer)
 
       return {
-        localImagePath,
-        localAssetUrl: `ae-asset://local/${encodeURIComponent(projectSlug)}/${encodeURIComponent(fileName)}`
+        imageUrl,
+        localImagePath: filePath,
+        localAssetUrl: assetUrl(projectSlug, fileName)
       }
     } catch {
       return null
@@ -215,20 +192,11 @@ export class ResearchService {
     const usedUrls = new Set<string>()
 
     for (const ref of references) {
-      if (ref.localImagePath && fs.existsSync(ref.localImagePath)) {
-        updated.push(ref)
-        continue
-      }
-
       // 1. Try downloading explicit imageUrl if provided by Agent
       if (ref.imageUrl) {
         const dl = await this.downloadImageToAssets(projectSlug, assetsDir, ref.imageUrl)
         if (dl) {
-          updated.push({
-            ...ref,
-            localImagePath: dl.localImagePath,
-            localAssetUrl: dl.localAssetUrl
-          })
+          updated.push({ ...ref, ...dl })
           continue
         }
       }
@@ -251,16 +219,14 @@ export class ResearchService {
         if (dl) {
           updated.push({
             ...ref,
-            imageUrl: pick.imageUrl,
-            sourceUrl: ref.sourceUrl || pick.sourceUrl,
-            localImagePath: dl.localImagePath,
-            localAssetUrl: dl.localAssetUrl
+            ...dl,
+            sourceUrl: ref.sourceUrl || pick.sourceUrl
           })
           continue
         }
       }
 
-      updated.push(ref)
+      updated.push({ ...ref, imageUrl: '', localImagePath: '', localAssetUrl: '' })
     }
 
     return updated

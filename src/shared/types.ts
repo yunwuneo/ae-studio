@@ -1,6 +1,10 @@
 import { z } from 'zod'
+import { isPublicHttpHost, parseHttpUrl } from './publicHttpUrl'
 
-export type EventType = 'popup' | 'roadshow' | 'booth'
+export const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
+
+export const EventTypeSchema = z.enum(['popup', 'roadshow', 'booth'])
+export type EventType = z.infer<typeof EventTypeSchema>
 export type ProjectStage = 'brief' | 'strategy' | 'execution'
 export type StrategySubView = 'directions' | 'mindmap' | 'moodboard' | 'deck' | 'outline'
 export type ExecutionSubView = 'budget' | 'materials' | 'timeline'
@@ -144,7 +148,197 @@ export interface MindmapData {
   nodes: MindmapNodeItem[]
 }
 
-export type ReferenceCategory = 'spatial' | 'facade' | 'interaction' | 'lighting' | 'graphic'
+export const ReferenceCategorySchema = z.enum(['spatial', 'facade', 'interaction', 'lighting', 'graphic'])
+export type ReferenceCategory = z.infer<typeof ReferenceCategorySchema>
+
+export const LibraryCategorySchema = z.enum([...ReferenceCategorySchema.options, 'strategy', 'other'])
+export type LibraryCategory = z.infer<typeof LibraryCategorySchema>
+
+export function toReferenceCategory(category: LibraryCategory): ReferenceCategory {
+  return category === 'strategy' || category === 'other' ? 'spatial' : category
+}
+
+export const LibraryItemKindSchema = z.enum(['web_link', 'image', 'document', 'note'])
+export type LibraryItemKind = z.infer<typeof LibraryItemKindSchema>
+
+export const LibraryCaptureSourceSchema = z.enum([
+  'manual', 'web_clip', 'file_import', 'clipboard', 'project_ref', 'seed'
+])
+export type LibraryCaptureSource = z.infer<typeof LibraryCaptureSourceSchema>
+
+export const LibraryThoughtSchema = z.object({
+  id: z.string().min(1),
+  content: z.string().min(1).max(4000),
+  createdAt: z.string(),
+  updatedAt: z.string()
+})
+export type LibraryThought = z.infer<typeof LibraryThoughtSchema>
+
+export const LibraryAttachmentSchema = z.object({
+  storageBucket: z.enum(['media', 'files']),
+  storedFileName: z.string().min(1),
+  originalFileName: z.string().min(1).max(260),
+  ext: z.string().default(''),
+  mimeType: z.string().default(''),
+  sizeBytes: z.number().int().nonnegative().default(0),
+  sha256: z.string().default(''),
+  localFilePath: z.string().default(''),
+  parseStatus: z.enum(['none', 'parsed', 'partial', 'skipped_large', 'failed']).default('none'),
+  parseNote: z.string().default('')
+})
+export type LibraryAttachment = z.infer<typeof LibraryAttachmentSchema>
+
+export const LibraryOriginRefSchema = z.object({
+  projectId: z.string(),
+  projectName: z.string(),
+  referenceId: z.string()
+})
+export type LibraryOriginRef = z.infer<typeof LibraryOriginRefSchema>
+
+export const LibraryItemSchema = z.object({
+  id: z.string().min(1),
+  kind: LibraryItemKindSchema,
+  captureSource: LibraryCaptureSourceSchema.default('manual'),
+  title: z.string().min(1).max(200),
+  description: z.string().max(2000).default(''),
+  category: LibraryCategorySchema.default('spatial'),
+  eventTypes: z.array(EventTypeSchema).default([]),
+  tags: z.array(z.string().max(40)).max(30).default([]),
+  highlights: z.array(z.string().max(300)).max(20).default([]),
+  summaryNotes: z.string().max(20000).default(''),
+  thoughtLog: z.array(LibraryThoughtSchema).max(500).default([]),
+  sourceName: z.string().max(80).default(''),
+  sourceUrl: z.string().max(2048).default(''),
+  webFetchStatus: z.enum(['none', 'ok', 'degraded', 'failed']).default('none'),
+  webFetchNote: z.string().max(300).default(''),
+  fetchedAt: z.string().optional(),
+  imageUrl: z.string().max(2048).default(''),
+  coverFileName: z.string().default(''),
+  localAssetUrl: z.string().default(''),
+  localImagePath: z.string().default(''),
+  attachment: LibraryAttachmentSchema.optional(),
+  extractedExcerpt: z.string().max(6000).default(''),
+  linkedClientIds: z.array(z.string()).default([]),
+  brandName: z.string().max(120).default(''),
+  linkedProjectIds: z.array(z.string()).default([]),
+  originRef: LibraryOriginRefSchema.optional(),
+  isStarred: z.boolean().default(false),
+  accentGradient: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+})
+export type LibraryItem = z.infer<typeof LibraryItemSchema>
+
+export type WebClipReasonCode =
+  | 'OK' | 'INVALID_URL' | 'SSRF_BLOCKED' | 'TOO_MANY_REDIRECTS' | 'TIMEOUT'
+  | 'HTTP_BLOCKED' | 'LOGIN_OR_CAPTCHA' | 'UNSUPPORTED_CONTENT_TYPE'
+  | 'COVER_DOWNLOAD_FAILED' | 'NETWORK_ERROR'
+
+export interface WebClipResult {
+  status: 'ok' | 'degraded' | 'failed'
+  url: string
+  finalUrl?: string
+  detectedKind: 'web_link' | 'image'
+  title: string
+  description: string
+  sourceName: string
+  remoteImageUrl: string
+  coverCached: boolean
+  httpStatus?: number
+  reasonCode: WebClipReasonCode
+  note: string
+}
+
+export const LibraryImportDefaultsSchema = LibraryItemSchema.pick({
+  category: true, tags: true, brandName: true, linkedClientIds: true, linkedProjectIds: true,
+  summaryNotes: true, isStarred: true, highlights: true, accentGradient: true
+}).partial()
+export type LibraryImportDefaults = z.infer<typeof LibraryImportDefaultsSchema>
+
+const publicLibraryUrl = z.string().trim().max(2048).refine((value) => {
+  if (!value) return true
+  const url = parseHttpUrl(value)
+  return url !== null && isPublicHttpHost(url.hostname)
+}, '请提供公网 HTTP 或 HTTPS 链接')
+
+export const SaveLibraryItemInputSchema = z.object({
+  id: LibraryItemSchema.shape.id.optional(),
+  kind: LibraryItemKindSchema.optional(),
+  title: LibraryItemSchema.shape.title.trim().optional(),
+  description: LibraryItemSchema.shape.description.removeDefault().optional(),
+  eventTypes: LibraryItemSchema.shape.eventTypes.removeDefault().optional(),
+  sourceName: LibraryItemSchema.shape.sourceName.removeDefault().optional(),
+  sourceUrl: publicLibraryUrl.optional(),
+  imageUrl: publicLibraryUrl.optional(),
+  category: LibraryItemSchema.shape.category.removeDefault().optional(),
+  tags: LibraryItemSchema.shape.tags.removeDefault().optional(),
+  brandName: LibraryItemSchema.shape.brandName.removeDefault().optional(),
+  linkedClientIds: LibraryItemSchema.shape.linkedClientIds.removeDefault().max(200).optional(),
+  linkedProjectIds: LibraryItemSchema.shape.linkedProjectIds.removeDefault().max(200).optional(),
+  summaryNotes: LibraryItemSchema.shape.summaryNotes.removeDefault().optional(),
+  isStarred: LibraryItemSchema.shape.isStarred.removeDefault().optional(),
+  highlights: LibraryItemSchema.shape.highlights.removeDefault().optional(),
+  accentGradient: z.string().max(160).optional()
+}).superRefine(({ id, title }, context) => {
+  if (!id && !title) context.addIssue({ code: z.ZodIssueCode.custom, path: ['title'], message: '请填写资产标题' })
+})
+export type SaveLibraryItemInput = z.infer<typeof SaveLibraryItemInputSchema>
+
+const libraryImageBytes = z.instanceof(Uint8Array).refine(
+  (bytes) => bytes.byteLength > 0 && bytes.byteLength <= MAX_UPLOAD_IMAGE_BYTES,
+  '图片字节长度必须在 1 B 至 10 MB 之间'
+)
+const libraryImportImageFields = {
+  title: LibraryItemSchema.shape.title.optional(),
+  defaults: LibraryImportDefaultsSchema.optional()
+}
+
+export const CreateLibraryFromUrlInputSchema = z.object({
+  ...libraryImportImageFields,
+  url: z.string().trim().min(1).max(2048),
+  description: LibraryItemSchema.shape.description.removeDefault().optional(),
+  sourceName: LibraryItemSchema.shape.sourceName.removeDefault().optional(),
+  coverBytes: libraryImageBytes.optional(),
+  forceCreate: z.boolean().optional()
+})
+export type CreateLibraryFromUrlInput = z.infer<typeof CreateLibraryFromUrlInputSchema>
+
+export const ImportClipboardImageInputSchema = z.discriminatedUnion('mode', [
+  z.object({ ...libraryImportImageFields, mode: z.literal('bytes'), bytes: libraryImageBytes }),
+  z.object({ ...libraryImportImageFields, mode: z.literal('native') })
+])
+export type ImportClipboardImageInput = z.infer<typeof ImportClipboardImageInputSchema>
+
+export const SetLibraryCoverBytesInputSchema = z.discriminatedUnion('mode', [
+  z.object({ itemId: z.string().min(1), mode: z.literal('bytes'), bytes: libraryImageBytes }),
+  z.object({ itemId: z.string().min(1), mode: z.literal('native') })
+])
+export type SetLibraryCoverBytesInput = z.infer<typeof SetLibraryCoverBytesInputSchema>
+
+export interface ImportLibraryFilesResult {
+  canceled?: boolean
+  imported: LibraryItem[]
+  deduplicatedIds: string[]
+  failed: Array<{ fileName: string; reason: string }>
+}
+
+export const PromoteReferenceInputSchema = LibraryImportDefaultsSchema.pick({
+  brandName: true, summaryNotes: true, category: true, tags: true
+}).extend({
+  projectId: z.string().min(1),
+  referenceId: z.string().min(1),
+  extraClientIds: z.array(z.string()).optional(),
+  forceCreate: z.boolean().optional()
+})
+export type PromoteReferenceInput = z.infer<typeof PromoteReferenceInputSchema>
+
+export const AddLibraryToProjectInputSchema = z.object({
+  libraryItemId: z.string().min(1),
+  projectId: z.string().min(1),
+  linkedZone: z.string().optional(),
+  category: ReferenceCategorySchema.optional()
+})
+export type AddLibraryToProjectInput = z.infer<typeof AddLibraryToProjectInputSchema>
 
 export const ReferenceItemSchema = z.object({
   id: z.string(),
@@ -155,12 +349,16 @@ export const ReferenceItemSchema = z.object({
   imageUrl: z.string().default(''),
   localAssetUrl: z.string().default(''),
   localImagePath: z.string().default(''),
-  category: z.enum(['spatial', 'facade', 'interaction', 'lighting', 'graphic']),
+  category: ReferenceCategorySchema,
   highlights: z.array(z.string()),
   tags: z.array(z.string()),
   linkedZone: z.string().default(''),
   isStarred: z.boolean().default(false),
-  accentGradient: z.string().optional()
+  accentGradient: z.string().optional(),
+  libraryItemId: z.string().optional(),
+  notes: z.string().max(20000).optional(),
+  brandName: z.string().max(120).optional(),
+  libraryKind: LibraryItemKindSchema.optional()
 })
 export type ReferenceItem = z.infer<typeof ReferenceItemSchema>
 
@@ -320,6 +518,7 @@ export interface WorkspaceStateSnapshot {
   projects: Project[]
   settings: AISettings
   recentRuns: AgentRunRecord[]
+  libraryItems: LibraryItem[]
   dataDir: string
 }
 

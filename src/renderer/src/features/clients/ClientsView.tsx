@@ -1,20 +1,34 @@
-import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Building2, Plus, Save, Trash2, UserCheck } from 'lucide-react'
-import type { ClientProfile } from '@shared/types'
+import React, { useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, ArrowRight, Bookmark, Building2, Plus, Save, Star, Trash2, UserCheck } from 'lucide-react'
+import type { ClientProfile, LibraryItem } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { AddAssetModal } from '../library/AddAssetModal'
+import { AssetCover, KindBadge } from '../library/AssetMedia'
+import { notifyError } from '../library/capture'
+import { BUTTON, DIVIDER, SURFACE } from '../library/constants'
 
 export const ClientsView: React.FC = () => {
-  const { clients, projects, saveClient, deleteClient } = useWorkspaceStore()
-  const [selectedId, setSelectedId] = useState<string | null>(clients[0]?.id ?? null)
-  const [draft, setDraft] = useState<ClientProfile | null>(clients[0] ?? null)
+  const { clients, projects, libraryItems, selectedClientId, openClient, openLibrary, saveClient, deleteClient } = useWorkspaceStore()
+  const [draft, setDraft] = useState<ClientProfile | null>(() => clients.find(({ id }) => id === selectedClientId) ?? clients[0] ?? null)
+  const [captureClientId, setCaptureClientId] = useState<string>()
 
   useEffect(() => {
-    const found = clients.find((c) => c.id === selectedId) || clients[0] || null
+    const found = clients.find((c) => c.id === selectedClientId) || clients[0] || null
     setDraft(found ? structuredClone(found) : null)
-    if (found && found.id !== selectedId) {
-      setSelectedId(found.id)
+    if (found && found.id !== selectedClientId) openClient(found.id)
+  }, [selectedClientId, clients, openClient])
+
+  const itemsByClient = useMemo(() => {
+    const byClient = new Map<string, LibraryItem[]>()
+    for (const item of libraryItems) {
+      for (const id of item.linkedClientIds) {
+        const items = byClient.get(id)
+        if (items) items.push(item)
+        else byClient.set(id, [item])
+      }
     }
-  }, [selectedId, clients])
+    return byClient
+  }, [libraryItems])
 
   const handleNewClient = (): void => {
     const now = new Date().toISOString()
@@ -39,9 +53,10 @@ export const ClientsView: React.FC = () => {
       createdAt: now,
       updatedAt: now
     }
-    setDraft(fresh)
-    setSelectedId(fresh.id)
-    void saveClient(fresh)
+    void saveClient(fresh).then(
+      () => openClient(fresh.id),
+      (error) => notifyError(error, '无法创建客户档案')
+    )
   }
 
   return (
@@ -68,39 +83,40 @@ export const ClientsView: React.FC = () => {
           {clients.map((c) => (
             <button
               key={c.id}
-              onClick={() => setSelectedId(c.id)}
+              onClick={() => openClient(c.id)}
               className={`w-full text-left px-3 py-2.5 rounded-xl transition-colors ${
                 draft?.id === c.id
                   ? 'bg-white dark:bg-[#22242B] shadow-xs border border-black/[0.07] dark:border-white/[0.09]'
                   : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              <span className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                   {c.name}
-                </div>
+                </span>
                 <span className="text-[10px] font-mono text-zinc-400 shrink-0">
                   {projects.filter((p) => p.clientId === c.id).length} 项目
+                  {!!itemsByClient.get(c.id)?.length && ` · ${itemsByClient.get(c.id)?.length} 灵感`}
                 </span>
-              </div>
-              <div className="text-[11px] text-zinc-400 mt-0.5 truncate">{c.industry}</div>
-              <div className="flex flex-wrap gap-1 mt-1.5">
+              </span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 truncate">{c.industry}</span>
+              <span className="flex flex-wrap gap-1 mt-1.5">
                 {c.brandTone.slice(0, 3).map((t) => (
                   <span
                     key={t}
-                    className="px-1.5 py-0.5 rounded bg-[#225d4e]/10 text-[#225d4e] dark:text-emerald-300 text-[10px]"
+                    className="px-1.5 py-0.5 rounded bg-[#225d4e]/10 dark:bg-emerald-500/15 text-[#225d4e] dark:text-emerald-300 text-[10px]"
                   >
                     {t}
                   </span>
                 ))}
-              </div>
+              </span>
             </button>
           ))}
         </div>
       </div>
 
       {/* Right Detail Editor */}
-      <div className="flex-1 overflow-y-auto px-8 py-6">
+      <div className="min-w-0 flex-1 overflow-y-auto px-8 py-6">
         {!draft ? (
           <div className="h-full flex flex-col items-center justify-center text-zinc-400">
             <Building2 className="w-10 h-10 mb-2 opacity-30" />
@@ -124,7 +140,7 @@ export const ClientsView: React.FC = () => {
                       void deleteClient(draft.id)
                     }
                   }}
-                  className="px-2.5 py-1.5 rounded-lg text-[12px] text-zinc-500 hover:text-red-600 hover:bg-red-500/10"
+                  className="px-2.5 py-1.5 rounded-lg text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-red-600 hover:bg-red-500/10"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -317,10 +333,69 @@ export const ClientsView: React.FC = () => {
                 className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] text-[13px] outline-none leading-relaxed"
               />
             </Field>
+            <ClientAssets
+              items={itemsByClient.get(draft.id) ?? []}
+              onCreate={() => setCaptureClientId(draft.id)}
+              onView={(assetId) => openLibrary({ clientId: draft.id, assetId, scope: 'library' })}
+            />
           </div>
         )}
       </div>
+      {captureClientId && (
+        <AddAssetModal
+          defaultTab="note" presetClientIds={[captureClientId]}
+          onClose={() => setCaptureClientId(undefined)}
+          onCreated={() => setCaptureClientId(undefined)}
+        />
+      )}
     </div>
+  )
+}
+
+function ClientAssets({ items, onCreate, onView }: {
+  items: LibraryItem[]
+  onCreate: () => void
+  onView: (assetId?: string) => void
+}) {
+  const visible = [...items].sort((a, b) =>
+    Number(b.isStarred) - Number(a.isStarred) || b.updatedAt.localeCompare(a.updatedAt)
+  ).slice(0, 6)
+
+  return (
+    <section className={`@container/client-assets space-y-3 rounded-xl p-4 ${SURFACE}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="flex items-center gap-1.5 text-[13px] font-semibold">
+            <Bookmark className="size-4 text-[#225d4e] dark:text-emerald-300" />
+            关联灵感与案例 <span className="text-[11px] font-normal tabular-nums text-zinc-500 dark:text-zinc-400">{items.length} 项</span>
+          </h3>
+          <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">实时联动个人资产库，无需手动保存档案</p>
+        </div>
+        <button type="button" className={BUTTON} onClick={onCreate}><Plus className="size-3.5" />为该品牌记一条灵感</button>
+      </div>
+      {visible.length ? (
+        <div className="grid grid-cols-1 gap-2 @[340px]/client-assets:grid-cols-2 @[550px]/client-assets:grid-cols-3">
+          {visible.map((item) => (
+            <button
+              type="button" key={item.id} onClick={() => onView(item.id)}
+              className={`flex min-w-0 items-center gap-2 rounded-lg border p-1.5 text-left hover:border-[#225d4e]/55 dark:hover:border-emerald-400/55 ${DIVIDER}`}
+            >
+              <span className="size-11 shrink-0 overflow-hidden rounded-md"><AssetCover item={item} compact /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium" title={item.title}>{item.title}</span>
+                <span className="mt-1 flex items-center gap-1">
+                  <KindBadge kind={item.kind} />
+                  {item.isStarred && <Star className="size-3 fill-amber-400 text-amber-500" aria-label="精选" />}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : <p className="rounded-lg bg-black/[0.035] p-2.5 text-xs text-zinc-500 dark:text-zinc-400 dark:bg-white/[0.045]">暂无关联灵感，可以记下一个提案构想或关联已有资产。</p>}
+      {visible.length > 0 && <button type="button" className="inline-flex items-center gap-1 text-xs font-medium text-[#225d4e] hover:underline dark:text-emerald-300" onClick={() => onView()}>
+        在资产库查看全部 <ArrowRight className="size-3.5" />
+      </button>}
+    </section>
   )
 }
 

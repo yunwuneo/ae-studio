@@ -22,6 +22,7 @@ export const Sidebar: React.FC = () => {
     platform,
     projects,
     clients,
+    libraryItems,
     detections,
     navSection,
     activeProjectId,
@@ -139,6 +140,7 @@ export const Sidebar: React.FC = () => {
               active={navSection === 'library'}
               icon={<Bookmark className="w-3.5 h-3.5" />}
               label="灵感与案例库"
+              badge={String(libraryItems.length)}
               onClick={() => setNavSection('library')}
             />
           </div>

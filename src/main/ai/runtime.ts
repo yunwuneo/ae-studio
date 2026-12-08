@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
 import type {
   AICapability,
@@ -7,6 +9,7 @@ import type {
   AgentStreamPayload,
   AlignmentQuestion,
   BudgetItem,
+  ClientProfile,
   DeckSlide,
   DecodedBrief,
   MaterialItem,
@@ -20,6 +23,7 @@ import type {
   TimelineMilestone
 } from '../../shared/types'
 import type { ResearchService } from '../research/research'
+import { buildLibraryPromptDigest, referencedLibraryIds } from '../storage/libraryContext'
 import { buildMindmapFromDirection } from '../storage/seed'
 import type { LocalWorkspaceStore } from '../storage/store'
 import { AntigravityAdapter } from './adapters/antigravity'
@@ -132,7 +136,7 @@ export class AIRuntimeService {
     const workspaceDir = this.store.syncProjectContextFiles(project.id)
     const assetsDir = this.store.getProjectAssetsDir(project.id)
 
-    const runId = `run-${Date.now()}`
+    const runId = `run-${randomUUID()}`
     const controller = new AbortController()
     this.activeControllers.set(runId, controller)
 
@@ -189,7 +193,7 @@ export class AIRuntimeService {
       let usedProvider: AIProviderKind = 'builtin-demo'
 
       const systemInstruction = buildSystemInstruction(project, client)
-      const prompt = this.buildPromptForTask(project, input)
+      const prompt = this.buildPromptForTask(project, input, client)
 
       for (const providerKind of candidates) {
         if (providerKind === 'builtin-demo') {
@@ -244,7 +248,7 @@ export class AIRuntimeService {
         }
       }
 
-      let updatedProject = project
+      let completedProject: Project
       let summary = ''
 
       if (input.capability === 'visual_generate') {
@@ -258,7 +262,7 @@ export class AIRuntimeService {
           rawOutput,
           emit
         )
-        updatedProject = this.store.updateProject(applied.project)
+        completedProject = applied.project
         summary = applied.summary
       } else if (rawOutput) {
         try {
@@ -286,7 +290,7 @@ export class AIRuntimeService {
             })
           }
 
-          updatedProject = this.store.updateProject(nextProject)
+          completedProject = nextProject
           summary = `${applied.summary}（引擎：${usedProvider}）`
         } catch (parseErr) {
           emit({
@@ -303,7 +307,7 @@ export class AIRuntimeService {
             assetsDir,
             emit
           )
-          updatedProject = this.store.updateProject(fallbackApplied.project)
+          completedProject = fallbackApplied.project
           summary = `${fallbackApplied.summary}（结构化补齐）`
         }
       } else {
@@ -315,10 +319,12 @@ export class AIRuntimeService {
           assetsDir,
           emit
         )
-        updatedProject = this.store.updateProject(fallbackApplied.project)
+        completedProject = fallbackApplied.project
         summary = `${fallbackApplied.summary}（内置推演引擎 + 实时网络参考图；连接本机 Antigravity / Codex 可解锁更深度调研）`
       }
 
+      controller.signal.throwIfAborted()
+      const updatedProject = this.applyProjectResult(project, completedProject, input)
       runRecord.status = 'completed'
       runRecord.completedAt = new Date().toISOString()
       runRecord.summary = summary
@@ -401,7 +407,7 @@ export class AIRuntimeService {
           title: `${input.linkedZone ? `[${input.linkedZone}] ` : ''}${pick.title}`,
           sourceName: pick.sourceName,
           sourceUrl: pick.sourceUrl,
-          imageUrl: pick.imageUrl,
+          imageUrl: dl.imageUrl,
           localAssetUrl: dl.localAssetUrl,
           localImagePath: dl.localImagePath,
           category: 'spatial',
@@ -426,22 +432,27 @@ export class AIRuntimeService {
     }
   }
 
-  private buildPromptForTask(project: Project, input: RunAgentTaskInput): string {
+  private buildPromptForTask(project: Project, input: RunAgentTaskInput, client?: ClientProfile): string {
+    const targetNode = project.mindmap.nodes.find((node) => node.id === input.targetNodeId)
+    const digest = buildLibraryPromptDigest(
+      input.capability, project, client, this.store.listLibraryItems(),
+      referencedLibraryIds(this.store.getSnapshot().projects), { targetNode }
+    )
     switch (input.capability) {
       case 'brief_decode':
-        return buildBriefDecodePrompt(project, input.instruction)
+        return buildBriefDecodePrompt(project, input.instruction, digest)
       case 'strategy_research':
-        return buildStrategyResearchPrompt(project, input.instruction)
+        return buildStrategyResearchPrompt(project, input.instruction, digest)
       case 'execution_plan':
-        return buildExecutionPlanPrompt(project, input.directionId, input.instruction)
+        return buildExecutionPlanPrompt(project, input.directionId, input.instruction, digest)
       case 'creative_refine': {
-        const node = project.mindmap.nodes.find((n) => n.id === input.targetNodeId)
         return buildCreativeRefinePrompt(
           project,
-          node?.title || project.name,
-          node?.detail || '',
+          targetNode?.title || project.name,
+          targetNode?.detail || '',
           input.instruction || '请给出更具落地性价比与出片感的深化细节',
-          input.expandChildren
+          input.expandChildren,
+          digest
         )
       }
       case 'visual_generate': {
@@ -453,7 +464,81 @@ export class AIRuntimeService {
           `Scene requirement: ${input.instruction || 'minimalist high-craft spatial design, warm gallery lighting, photorealistic, editorial architectural photography, no text watermark'}`
         ]
           .filter(Boolean)
-          .join(' ')
+          .join(' ') + (digest ? `\n\n${digest}` : '')
+      }
+    }
+  }
+
+  private applyProjectResult(base: Project, completed: Project, input: RunAgentTaskInput): Project {
+    const latest = this.store.getProject(base.id)
+    if (!latest) throw new Error('项目已被删除，无法写入 AI 结果')
+    const unchanged = <T>(original: T, current: T, generated: T): T =>
+      isDeepStrictEqual(original, current) ? generated : current
+    const stage = unchanged(base.stage, latest.stage, completed.stage)
+
+    switch (input.capability) {
+      case 'brief_decode':
+        return this.store.updateProject({
+          ...latest,
+          brief: {
+            ...latest.brief,
+            decoded: unchanged(base.brief.decoded, latest.brief.decoded, completed.brief.decoded),
+            alignmentQuestions: unchanged(
+              base.brief.alignmentQuestions, latest.brief.alignmentQuestions, completed.brief.alignmentQuestions
+            )
+          }
+        })
+      case 'strategy_research': {
+        const baseRefs = new Map(base.references.map((ref) => [ref.id, ref]))
+        const preserved = latest.references.filter((ref) => Boolean(ref.libraryItemId) || Boolean(ref.libraryKind) ||
+          Boolean(ref.notes) || ref.isStarred ||
+          ref.type === 'ai_concept' || !isDeepStrictEqual(baseRefs.get(ref.id), ref))
+        const latestIds = new Set(latest.references.map((ref) => ref.id))
+        const referenceIdsRemovedDuringRun = new Set(base.references.filter((ref) => !latestIds.has(ref.id)).map((ref) => ref.id))
+        const references = new Map(preserved.map((ref) => [ref.id, ref]))
+        const generatedIds = new Map<string, string>()
+        for (const ref of completed.references) {
+          if (referenceIdsRemovedDuringRun.has(ref.id)) continue
+          const id = references.has(ref.id) ? `ref-${randomUUID()}` : ref.id
+          if (!generatedIds.has(ref.id)) generatedIds.set(ref.id, id)
+          references.set(id, { ...ref, id })
+        }
+        const generatedSlides = completed.deckSlides === base.deckSlides ? completed.deckSlides
+          : completed.deckSlides.map((slide) => ({
+              ...slide, referenceIds: slide.referenceIds.map((id) => generatedIds.get(id) ?? id)
+            }))
+        return this.store.updateProject({
+          ...latest, stage,
+          strategies: unchanged(base.strategies, latest.strategies, completed.strategies),
+          mindmap: unchanged(base.mindmap, latest.mindmap, completed.mindmap),
+          deckSlides: unchanged(base.deckSlides, latest.deckSlides, generatedSlides),
+          references: completed.references.length ? [...references.values()] : latest.references
+        })
+      }
+      case 'execution_plan':
+        return this.store.updateProject({
+          ...latest, stage,
+          execution: unchanged(base.execution, latest.execution, completed.execution)
+        })
+      case 'creative_refine': {
+        const original = base.mindmap.nodes.find((node) => node.id === input.targetNodeId)
+        const revised = completed.mindmap.nodes.find((node) => node.id === input.targetNodeId)
+        if (!original || !revised || !latest.mindmap.nodes.some((node) => node.id === input.targetNodeId)) return latest
+        const previousIds = new Set(base.mindmap.nodes.map((node) => node.id))
+        const latestIds = new Set(latest.mindmap.nodes.map((node) => node.id))
+        const children = completed.mindmap.nodes.filter((node) => !previousIds.has(node.id) && !latestIds.has(node.id))
+        const nodes = latest.mindmap.nodes.map((node) => node.id === input.targetNodeId ? {
+          ...node,
+          title: unchanged(original.title, node.title, revised.title),
+          detail: unchanged(original.detail, node.detail, revised.detail),
+          costTag: unchanged(original.costTag, node.costTag, revised.costTag)
+        } : node)
+        return this.store.updateProject({ ...latest, mindmap: { nodes: [...nodes, ...children] } })
+      }
+      case 'visual_generate': {
+        const existing = new Set([...base.references, ...latest.references].map((ref) => ref.id))
+        const additions = completed.references.filter((ref) => !existing.has(ref.id))
+        return additions.length ? this.store.updateProject({ ...latest, references: [...additions, ...latest.references] }) : latest
       }
     }
   }
@@ -493,7 +578,7 @@ export class AIRuntimeService {
           stage: 'strategy',
           strategies,
           mindmap: buildMindmapFromDirection(primary),
-          references: data.references.length > 0 ? data.references : project.references,
+          references: data.references,
           deckSlides: data.deckSlides.length > 0 ? data.deckSlides : project.deckSlides
         },
         summary: `已生成 ${strategies.length} 套策略创意方向、思维导图与 ${data.deckSlides.length} 页提案大纲`

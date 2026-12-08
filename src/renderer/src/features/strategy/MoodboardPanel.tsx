@@ -1,10 +1,14 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
+  Bookmark,
   Check,
   ExternalLink,
+  FileText,
   ImagePlus,
   Loader2,
   Maximize2,
+  MessageSquareText,
+  NotebookPen,
   Plus,
   Search,
   Sparkles,
@@ -19,6 +23,12 @@ import type {
   WebReferenceCandidate
 } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { openAssetFile } from '../library/assetActions'
+import { AssetLightbox } from '../library/AssetLightbox'
+import { notifyError } from '../library/capture'
+import { BUTTON_ACTIVE, BUTTON_BASE, BUTTON_IDLE, CATEGORY_LABELS, NOTE_COLORS, noteColor } from '../library/constants'
+import { LibraryPickerModal } from '../library/LibraryPickerModal'
+import { isReferenceImageSource, originKey, referenceImageSources } from '../library/libraryModel'
 
 interface MoodboardPanelProps {
   project: Project
@@ -26,23 +36,27 @@ interface MoodboardPanelProps {
 
 const CATEGORY_META: Record<ReferenceCategory | 'all', string> = {
   all: '全部参考',
-  spatial: '空间造型',
-  facade: '门头与坪效',
-  interaction: '互动机制',
-  lighting: '灯光材质',
-  graphic: '平面延展'
+  spatial: CATEGORY_LABELS.spatial,
+  facade: CATEGORY_LABELS.facade,
+  interaction: CATEGORY_LABELS.interaction,
+  lighting: CATEGORY_LABELS.lighting,
+  graphic: CATEGORY_LABELS.graphic
 }
 
 export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
-  const { updateProject, replaceProjectState, runAgentTask, isAgentRunning, notify } =
+  const { updateProject, replaceProjectState, runAgentTask, isAgentRunning, libraryItems, openLibrary, promoteReferenceToLibrary, notify } =
     useWorkspaceStore()
 
   const [filter, setFilter] = useState<ReferenceCategory | 'all'>('all')
   const [addingManual, setAddingManual] = useState(false)
+  const [savingManual, setSavingManual] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [conceptOpen, setConceptOpen] = useState(false)
-  const [lightboxItem, setLightboxItem] = useState<ReferenceItem | null>(null)
+  const [lightboxId, setLightboxId] = useState<string>()
   const [failedSrcs, setFailedSrcs] = useState<Record<string, boolean>>({})
+  const [pickerProjectId, setPickerProjectId] = useState<string>()
+  const [promotingKeys, setPromotingKeys] = useState<string[]>([])
+  const promotions = useRef(new Set<string>())
 
   // Live Web Reference Search state
   const [searchQuery, setSearchQuery] = useState('')
@@ -66,6 +80,27 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
   const [newHighlight, setNewHighlight] = useState('')
 
   const filtered = project.references.filter((r) => filter === 'all' || r.category === filter)
+  const assetsById = new Map(libraryItems.map((item) => [item.id, item]))
+  const lightboxImages = filtered.flatMap((item) => {
+    const sources = referenceImageSources(item)
+    return sources.length ? [{ key: item.id, title: item.title, sources }] : []
+  })
+
+  const promote = async (referenceId: string): Promise<void> => {
+    const key = originKey(project.id, referenceId)
+    if (promotions.current.has(key)) return
+    promotions.current.add(key)
+    setPromotingKeys([...promotions.current])
+    try {
+      await promoteReferenceToLibrary({ projectId: project.id, referenceId })
+      notify('项目参考已沉淀到个人库', 'success')
+    } catch (error) {
+      notifyError(error, '无法沉淀项目参考')
+    } finally {
+      promotions.current.delete(key)
+      setPromotingKeys([...promotions.current])
+    }
+  }
 
   const handleWebSearch = async (overrideQuery?: string): Promise<void> => {
     const q = (overrideQuery ?? searchQuery).trim()
@@ -89,14 +124,15 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
   const handleSaveCandidate = async (candidate: WebReferenceCandidate): Promise<void> => {
     setCachingId(candidate.id)
     try {
-      const { project: updated } = await window.aeStudio.cacheReferenceToProject({
+      const { project: updated, item } = await window.aeStudio.cacheReferenceToProject({
         projectId: project.id,
         candidate,
         category: searchCategory,
         linkedZone: conceptZone || zones[0]?.name || ''
       })
       replaceProjectState(updated)
-      notify(`已将「${candidate.title.slice(0, 24)}」缓存至本地灵感板`, 'success')
+      notify(item.localAssetUrl ? `已将「${candidate.title.slice(0, 24)}」缓存至本地灵感板`
+        : '参考已保存在灵感板，封面未能缓存', item.localAssetUrl ? 'success' : 'info')
     } catch {
       notify('缓存参考图失败，请重试', 'error')
     } finally {
@@ -124,12 +160,12 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
     const next = project.references.map((r) =>
       r.id === refId ? { ...r, isStarred: !r.isStarred } : r
     )
-    void updateProject({ ...project, references: next })
+    void updateProject({ ...project, references: next }).catch((error) => notifyError(error, '无法保存精选状态'))
   }
 
   const updateRefZone = (refId: string, linkedZone: string): void => {
     const next = project.references.map((r) => (r.id === refId ? { ...r, linkedZone } : r))
-    void updateProject({ ...project, references: next })
+    void updateProject({ ...project, references: next }).catch((error) => notifyError(error, '无法关联空间分区'))
   }
 
   const bindRefToSlide = (refId: string, slideId: string): void => {
@@ -142,28 +178,36 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
         referenceIds: exists ? s.referenceIds : [refId, ...s.referenceIds]
       }
     })
-    void updateProject({ ...project, deckSlides: nextSlides })
     const targetSlide = project.deckSlides.find((s) => s.id === slideId)
-    notify(`已关联至 PPT「${targetSlide?.title.slice(0, 18) || '选定页'}」，导出时自动嵌入`, 'success')
+    void updateProject({ ...project, deckSlides: nextSlides }).then(
+      () => notify(`已关联至 PPT「${targetSlide?.title.slice(0, 18) || '选定页'}」`, 'success'),
+      (error) => notifyError(error, '无法关联 PPT 页')
+    )
   }
 
   const removeRef = (refId: string): void => {
+    const current = useWorkspaceStore.getState().projects.find(({ id }) => id === project.id)
+    if (!current) return
     void updateProject({
-      ...project,
-      references: project.references.filter((r) => r.id !== refId)
-    })
+      ...current,
+      references: current.references.filter((r) => r.id !== refId),
+      deckSlides: current.deckSlides.map((slide) => slide.referenceIds.includes(refId)
+        ? { ...slide, referenceIds: slide.referenceIds.filter((id) => id !== refId) }
+        : slide)
+    }).catch((error) => notifyError(error, '无法移出项目参考'))
   }
 
-  const handleAddReference = (e: React.FormEvent): void => {
+  const handleAddReference = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!newTitle.trim()) return
+    if (!newTitle.trim() || savingManual) return
+    const imageUrl = newImageUrl.trim()
     const item: ReferenceItem = {
-      id: `ref-${Date.now()}`,
-      type: newImageUrl.trim() ? 'visual_ref' : 'case_study',
+      id: `ref-${crypto.randomUUID()}`,
+      type: 'case_study',
       title: newTitle.trim(),
       sourceName: newSource.trim() || '网络收集',
       sourceUrl: newSourceUrl.trim(),
-      imageUrl: newImageUrl.trim(),
+      imageUrl: '',
       localAssetUrl: '',
       localImagePath: '',
       category: newCategory,
@@ -178,16 +222,33 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
       isStarred: true,
       accentGradient: 'from-zinc-800 via-emerald-950 to-slate-900'
     }
-    void updateProject({
-      ...project,
-      references: [item, ...project.references]
-    })
-    setNewTitle('')
-    setNewSourceUrl('')
-    setNewImageUrl('')
-    setNewHighlight('')
-    setAddingManual(false)
-    notify('已收入当前项目灵感板并收藏至个人资产库', 'success')
+    setSavingManual(true)
+    try {
+      let coverCached = false
+      if (imageUrl) {
+        const { project: updated, item: cached } = await window.aeStudio.cacheReferenceToProject({
+          projectId: project.id,
+          candidate: { ...item, imageUrl, thumbnailUrl: '' },
+          category: item.category,
+          highlights: item.highlights
+        })
+        replaceProjectState(updated)
+        coverCached = Boolean(cached.localAssetUrl)
+      } else {
+        await updateProject({ ...project, references: [item, ...project.references] })
+      }
+      setNewTitle('')
+      setNewSourceUrl('')
+      setNewImageUrl('')
+      setNewHighlight('')
+      setAddingManual(false)
+      notify(imageUrl && !coverCached ? '参考已保存在灵感板，封面未能缓存' : '已收入当前项目灵感板',
+        imageUrl && !coverCached ? 'info' : 'success')
+    } catch (error) {
+      notifyError(error, '无法保存项目参考')
+    } finally {
+      setSavingManual(false)
+    }
   }
 
   const suggestedQueries = [
@@ -198,7 +259,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
   ]
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5 space-y-5 selectable">
+    <div className="@container h-full overflow-y-auto px-6 py-5 space-y-5 selectable">
       {/* Top Filter & Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -209,7 +270,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
               className={`px-3 py-1 rounded-full text-[12px] transition-colors ${
                 filter === cat
                   ? 'bg-[#225d4e] text-white font-medium'
-                  : 'bg-black/[0.045] dark:bg-white/[0.07] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.08]'
+                  : 'bg-black/[0.045] dark:bg-white/[0.07] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
               }`}
             >
               {CATEGORY_META[cat]}
@@ -217,18 +278,23 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPickerProjectId(project.id)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#225d4e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1b4b3e]"
+          >
+            <Bookmark className="size-3.5" />
+            从资产库引入
+          </button>
           <button
             onClick={() => {
               setSearchOpen(!searchOpen)
               setConceptOpen(false)
               setAddingManual(false)
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors ${
-              searchOpen
-                ? 'bg-[#225d4e] text-white'
-                : 'border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] hover:border-[#225d4e] text-zinc-700 dark:text-zinc-200'
-            }`}
+            aria-expanded={searchOpen}
+            className={`${BUTTON_BASE} ${searchOpen ? BUTTON_ACTIVE : BUTTON_IDLE}`}
           >
             <Search className="w-3.5 h-3.5" />
             联网搜参考图
@@ -240,14 +306,11 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
               setSearchOpen(false)
               setAddingManual(false)
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors ${
-              conceptOpen
-                ? 'bg-[#225d4e] text-white'
-                : 'border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] hover:border-[#225d4e] text-zinc-700 dark:text-zinc-200'
-            }`}
+            aria-expanded={conceptOpen}
+            className={`${BUTTON_BASE} ${conceptOpen ? BUTTON_ACTIVE : BUTTON_IDLE}`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            AI 生成概念氛围图
+            AI 生成氛围图
           </button>
 
           <button
@@ -256,7 +319,8 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
               setSearchOpen(false)
               setConceptOpen(false)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] hover:border-[#225d4e] text-[12px] text-zinc-700 dark:text-zinc-200"
+            aria-expanded={addingManual}
+            className={`${BUTTON_BASE} ${addingManual ? BUTTON_ACTIVE : BUTTON_IDLE}`}
           >
             <Plus className="w-3.5 h-3.5" />
             手动收入
@@ -272,13 +336,13 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
               <div className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
                 实时联网搜索空间与视觉参考图（零 API 门槛 · 一键本地缓存可嵌入 PPT）
               </div>
-              <div className="text-[11px] text-zinc-500">
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
                 支持中文关键词自动映射为建筑/展陈摄影检索词（如：东方木格栅、香氛快闪、极简展位灯光）
               </div>
             </div>
             <button
               onClick={() => setSearchOpen(false)}
-              className="p-1 rounded-md text-zinc-400 hover:text-zinc-700"
+              className="rounded-md p-1 text-zinc-500 hover:bg-black/[0.05] hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-white/[0.12] dark:hover:text-zinc-100"
             >
               <X className="w-4 h-4" />
             </button>
@@ -321,7 +385,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
               <button
                 key={sq}
                 onClick={() => void handleWebSearch(sq)}
-                className="px-2 py-0.5 rounded-full bg-white dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.1] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]"
+                className="px-2 py-0.5 rounded-full bg-white dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.1] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e] dark:hover:bg-white/[0.12]"
               >
                 {sq}
               </button>
@@ -331,18 +395,21 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
           {searchResults.length > 0 && (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-1">
               {searchResults.map((cand) => {
-                const alreadyAdded = project.references.some((r) => r.imageUrl === cand.imageUrl)
+                const thumbnail = cand.thumbnailUrl || cand.imageUrl
+                const alreadyAdded = project.references.some((r) => (thumbnail && r.imageUrl === thumbnail) ||
+                  (Boolean(cand.sourceUrl) && r.sourceUrl === cand.sourceUrl && r.title === cand.title))
                 return (
                   <div
                     key={cand.id}
                     className="rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#1C1D22] overflow-hidden flex flex-col"
                   >
                     <div className="h-32 bg-zinc-200 dark:bg-zinc-800 relative overflow-hidden">
-                      <img
-                        src={cand.thumbnailUrl || cand.imageUrl}
+                      {isReferenceImageSource(thumbnail) && <img
+                        src={thumbnail}
                         alt={cand.title}
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
-                      />
+                      />}
                     </div>
                     <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
                       <div className="text-[11.5px] font-medium text-zinc-800 dark:text-zinc-100 line-clamp-2">
@@ -388,14 +455,14 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
               <div className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
                 AI 概念氛围图生成（独立生图模型路由 · 未配置生图 API 时自动检索高质量空间摄影兜底）
               </div>
-              <div className="text-[11px] text-zinc-500">
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
                 生成的图片自动保存至本地项目 `assets/` 目录，可直接用于 PPT 提案与发给 3D 设计师作参考
               </div>
             </div>
             <button
               type="button"
               onClick={() => setConceptOpen(false)}
-              className="p-1 text-zinc-400 hover:text-zinc-700"
+              className="rounded-md p-1 text-zinc-500 hover:bg-black/[0.05] hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-white/[0.12] dark:hover:text-zinc-100"
             >
               <X className="w-4 h-4" />
             </button>
@@ -470,7 +537,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
             <input
               value={newImageUrl}
               onChange={(e) => setNewImageUrl(e.target.value)}
-              placeholder="参考图直链 URL（可选，支持预览）"
+              placeholder="参考图直链 URL（可选）"
               className="px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] text-[12.5px] outline-none"
             />
             <input
@@ -490,16 +557,18 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={savingManual}
               onClick={() => setAddingManual(false)}
-              className="px-3 py-1.5 rounded-lg text-[12px] text-zinc-500"
+              className="px-3 py-1.5 rounded-lg text-[12px] text-zinc-500 dark:text-zinc-400"
             >
               取消
             </button>
             <button
               type="submit"
-              className="px-3.5 py-1.5 rounded-lg bg-[#225d4e] text-white text-[12px] font-medium"
+              disabled={savingManual}
+              className="px-3.5 py-1.5 rounded-lg bg-[#225d4e] text-white text-[12px] font-medium disabled:opacity-50"
             >
-              加入灵感板
+              {savingManual ? '正在保存…' : '加入灵感板'}
             </button>
           </div>
         </form>
@@ -512,13 +581,18 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
           <p className="text-[13px]">当前分类暂无案例参考，可点击上方「联网搜参考图」快速拉取高清视觉参考</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 @[560px]:grid-cols-2 @[880px]:grid-cols-3">
           {filtered.map((item) => {
-            const candidates = [item.localAssetUrl, item.imageUrl].filter(
-              (src): src is string => Boolean(src) && !failedSrcs[src]
-            )
-            const displaySrc = candidates[0] || ''
+            const linkedAsset = item.libraryItemId ? assetsById.get(item.libraryItemId) : undefined
+            const paper = item.libraryKind === 'note' || Object.hasOwn(NOTE_COLORS, item.accentGradient ?? '')
+            const originalRemoved = item.libraryKind === 'document' && !linkedAsset?.attachment
+            const note = paper ? linkedAsset?.description || item.notes : originalRemoved ? item.notes : ''
+            const promoting = promotingKeys.includes(originKey(project.id, item.id))
+            const displaySrc = referenceImageSources(item).find((src) => !failedSrcs[src])
             const usingLocalCache = Boolean(displaySrc && displaySrc === item.localAssetUrl)
+            const previewClass = paper ? NOTE_COLORS[noteColor(item.accentGradient)].paper
+              : `bg-linear-to-br ${item.accentGradient || 'from-stone-800 via-zinc-700 to-emerald-950'} text-white`
+            const paperHover = paper ? 'hover:bg-black/[0.07] dark:hover:bg-white/[0.12]' : 'hover:bg-white/15'
             return (
               <div
                 key={item.id}
@@ -529,12 +603,13 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                     <img
                       src={displaySrc}
                       alt={item.title}
+                      referrerPolicy="no-referrer"
                       onError={() =>
                         setFailedSrcs((prev) =>
                           prev[displaySrc] ? prev : { ...prev, [displaySrc]: true }
                         )
                       }
-                      onClick={() => setLightboxItem(item)}
+                      onClick={() => setLightboxId(item.id)}
                       className="w-full h-full object-cover cursor-zoom-in group-hover:scale-[1.03] transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent pointer-events-none" />
@@ -545,7 +620,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                       </span>
                       <div className="flex items-center gap-1">
                         <button
-                          onClick={() => setLightboxItem(item)}
+                          onClick={() => setLightboxId(item.id)}
                           title="大图预览"
                           className="p-1.5 rounded-full bg-black/35 text-white hover:bg-black/60"
                         >
@@ -553,7 +628,8 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                         </button>
                         <button
                           onClick={() => toggleStar(item.id)}
-                          title="收藏至个人灵感库"
+                          title="标为本项目精选参考"
+                          aria-pressed={item.isStarred}
                           className="p-1.5 rounded-full bg-black/35 text-white hover:bg-black/60"
                         >
                           <Star
@@ -565,7 +641,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                         <button
                           onClick={() => removeRef(item.id)}
                           title="移出参考板"
-                          className="p-1.5 rounded-full bg-black/35 text-white hover:bg-red-600/80 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="p-1.5 rounded-full bg-black/35 text-white hover:bg-rose-600/80 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -577,48 +653,48 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                   </div>
                 ) : (
                   <div
-                    className={`h-32 p-4 flex flex-col justify-between bg-gradient-to-br ${
-                      item.accentGradient || 'from-stone-800 via-zinc-700 to-emerald-950'
-                    } text-white`}
+                    className={`flex h-32 flex-col justify-between overflow-hidden p-4 ${previewClass}`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/15 backdrop-blur-xs">
+                      <span className={`rounded-full px-2 py-0.5 text-[10.5px] ${paper ? 'bg-black/[0.055] dark:bg-white/[0.10]' : 'bg-white/15'}`}>
                         {CATEGORY_META[item.category]}
                       </span>
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => toggleStar(item.id)}
-                          title="收藏到个人灵感库"
-                          className="p-1 rounded-full hover:bg-white/15"
+                          title="标为本项目精选参考"
+                          aria-pressed={item.isStarred}
+                          className={`rounded-full p-1 ${paperHover}`}
                         >
                           <Star
                             className={`w-3.5 h-3.5 ${
-                              item.isStarred ? 'fill-amber-300 text-amber-300' : 'text-white/75'
+                              item.isStarred ? 'fill-amber-400 text-amber-700 dark:text-amber-300' : ''
                             }`}
                           />
                         </button>
                         <button
                           onClick={() => removeRef(item.id)}
                           title="移出参考板"
-                          className="p-1 rounded-full hover:bg-white/15 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className={`rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${paperHover}`}
                         >
-                          <Trash2 className="w-3.5 h-3.5 text-white/75" />
+                          <Trash2 className="size-3.5" />
                         </button>
                       </div>
                     </div>
-                    <div className="text-[14px] font-semibold leading-snug">{item.title}</div>
+                    <div className="line-clamp-2 break-words text-[14px] font-semibold leading-snug">{item.title}</div>
                   </div>
                 )}
 
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                  <ul className="space-y-1.5 text-[12px] text-zinc-600 dark:text-zinc-300 leading-relaxed list-disc pl-4">
-                    {item.highlights.map((h, i) => (
-                      <li key={i}>{h}</li>
-                    ))}
-                  </ul>
+                <div className="flex flex-1 flex-col gap-3 p-4">
+                  {note && <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{note}</p>}
+                  {item.highlights.length > 0 && (
+                    <ul className="space-y-1.5 text-[12px] text-zinc-600 dark:text-zinc-300 leading-relaxed list-disc pl-4">
+                      {item.highlights.map((h, i) => <li key={i}>{h}</li>)}
+                    </ul>
+                  )}
 
                   {/* Bind Zone & Bind Slide Controls */}
-                  <div className="space-y-2 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+                  <div className={`mt-auto space-y-2 ${item.highlights.length ? 'border-t border-black/[0.06] pt-2.5 dark:border-white/[0.07]' : ''}`}>
                     <div className="grid grid-cols-2 gap-1.5">
                       <select
                         value={item.linkedZone}
@@ -665,49 +741,33 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                     </div>
                   </div>
                 </div>
+                <footer className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-black/[0.06] px-4 py-2 text-[11px] dark:border-white/[0.07]">
+                  {linkedAsset ? (
+                    <button type="button" className="inline-flex items-center gap-1 rounded-md bg-[#225d4e]/10 px-1.5 py-0.5 font-medium text-[#225d4e] hover:underline dark:bg-emerald-500/15 dark:text-emerald-300" onClick={() => openLibrary({ assetId: linkedAsset.id, scope: 'library' })}>
+                      <Check className="size-3.5" />已在资产库
+                    </button>
+                  ) : (
+                    <button type="button" disabled={promoting} className="inline-flex items-center gap-1 font-medium text-[#225d4e] enabled:hover:underline disabled:opacity-60 dark:text-emerald-300" onClick={() => void promote(item.id)}>
+                      {promoting ? <Loader2 className="size-3.5 animate-spin" /> : <Bookmark className="size-3.5" />}{promoting ? '沉淀中…' : '沉淀到资产库'}
+                    </button>
+                  )}
+                  {linkedAsset?.summaryNotes.trim() && <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400" title={linkedAsset.summaryNotes}><NotebookPen className="size-3" />有批注</span>}
+                  {linkedAsset && linkedAsset.thoughtLog.length > 0 && <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400"><MessageSquareText className="size-3" />{linkedAsset.thoughtLog.length} 条想法</span>}
+                  {item.libraryKind === 'document' && (
+                    linkedAsset?.attachment
+                      ? <button type="button" className="ml-auto inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-1.5 py-0.5 text-violet-700 hover:underline dark:text-violet-300" onClick={() => void openAssetFile(linkedAsset)}><FileText className="size-3" />打开文档</button>
+                      : <span title="原件已从资产库移除，当前仅保留项目文本副本。" className="ml-auto inline-flex items-center gap-1 rounded-md bg-zinc-500/10 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300"><FileText className="size-3" />原文档已删除</span>
+                  )}
+                </footer>
               </div>
             )
           })}
         </div>
       )}
 
-      {/* macOS Quick Look Style Lightbox */}
-      {lightboxItem && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6"
-          onClick={() => setLightboxItem(null)}
-        >
-          <div
-            className="max-w-4xl w-full rounded-2xl overflow-hidden bg-zinc-950 border border-white/15 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-3 flex items-center justify-between border-b border-white/10 text-white">
-              <div className="text-[13px] font-semibold truncate">{lightboxItem.title}</div>
-              <button
-                onClick={() => setLightboxItem(null)}
-                className="p-1 rounded-lg hover:bg-white/10 text-zinc-300"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="max-h-[72vh] flex items-center justify-center bg-black">
-              <img
-                src={
-                  (lightboxItem.localAssetUrl && !failedSrcs[lightboxItem.localAssetUrl]
-                    ? lightboxItem.localAssetUrl
-                    : lightboxItem.imageUrl) || ''
-                }
-                alt={lightboxItem.title}
-                className="max-h-[72vh] w-auto object-contain"
-              />
-            </div>
-            <div className="px-4 py-3 text-[12px] text-zinc-300 flex items-center justify-between">
-              <span>{lightboxItem.highlights.join(' · ')}</span>
-              <span className="text-zinc-500 ml-3 shrink-0">{lightboxItem.sourceName}</span>
-            </div>
-          </div>
-        </div>
-      )}
+      {pickerProjectId === project.id && <LibraryPickerModal project={project} onClose={() => setPickerProjectId(undefined)} />}
+      {lightboxId && lightboxImages.some(({ key }) => key === lightboxId) &&
+        <AssetLightbox images={lightboxImages} activeKey={lightboxId} onChange={setLightboxId} onClose={() => setLightboxId(undefined)} />}
     </div>
   )
 }

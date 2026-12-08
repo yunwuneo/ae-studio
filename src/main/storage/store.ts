@@ -1,14 +1,47 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'fs'
 import path from 'path'
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
-import type {
-  AISettings,
-  AgentRunRecord,
-  ClientProfile,
-  CreateProjectInput,
-  Project,
-  WorkspaceStateSnapshot
+import {
+  LibraryItemSchema,
+  AlignmentQuestionSchema,
+  BudgetItemSchema,
+  DecodedBriefSchema,
+  DeckSlideSchema,
+  EventTypeSchema,
+  MaterialItemSchema,
+  ReferenceItemSchema,
+  SaveLibraryItemInputSchema,
+  StrategyDirectionSchema,
+  TimelineMilestoneSchema,
+  toReferenceCategory,
+  type AddLibraryToProjectInput,
+  type CreateLibraryFromUrlInput,
+  type ImportLibraryFilesResult,
+  type LibraryAttachment,
+  type LibraryImportDefaults,
+  type LibraryItem,
+  type PromoteReferenceInput,
+  type ReferenceItem,
+  type SaveLibraryItemInput,
+  type WebClipResult,
+  type AISettings,
+  type AgentRunRecord,
+  type ClientProfile,
+  type CreateProjectInput,
+  type Project,
+  type WorkspaceStateSnapshot
 } from '../../shared/types'
+import { LIBRARY_DOCUMENT_MIME_TYPES, parseLibraryDocument } from '../parsers/briefParser'
+import { MAX_RASTER_BYTES, parsePublicHttpUrl, RASTER_MIME_TYPES, sniffRasterImage } from '../research/safeFetch'
+import { captureWebUrl, downloadSafeCoverImage } from '../research/webClipper'
+import { referencedLibraryIds, renderProjectLibraryContextMarkdown } from './libraryContext'
+import {
+  archiveLibraryDocument, assetUrl, isSinglePathSegment, LIBRARY_ASSET_NAMESPACE, readLibraryImageFile, resolveContainedDirectory,
+  resolveContainedFile, safeLibraryFileName, writeContentAddressedRaster, type LibraryBucket
+} from './libraryFiles'
 import { createDefaultSettings, createSeedClients, createSeedProjects } from './seed'
 
 interface PersistedData {
@@ -17,7 +50,48 @@ interface PersistedData {
   projects: Project[]
   settings: AISettings
   recentRuns: AgentRunRecord[]
+  libraryItems: LibraryItem[]
 }
+
+const textList = z.array(z.string())
+const dated = { createdAt: z.string(), updatedAt: z.string() }
+const storedClientSchema: z.ZodType<ClientProfile> = z.object({
+  ...dated, id: z.string().min(1), name: z.string(), industry: z.string(),
+  brandTone: textList, visualKeywords: textList, targetAudience: z.string(),
+  stakeholders: z.array(z.object({
+    id: z.string(), name: z.string(), role: z.string(), aestheticPref: z.string(), coreConcern: z.string()
+  })),
+  redlines: textList, notes: z.string()
+})
+
+const storedProjectSchema = z.object({
+  ...dated, id: z.string().min(1), name: z.string(), clientId: z.string(),
+  slug: z.string().refine((slug) => isSinglePathSegment(slug) && !slug.startsWith('__')),
+  eventType: EventTypeSchema, stage: z.enum(['brief', 'strategy', 'execution']),
+  city: z.string(), targetDate: z.string(), venueType: z.string(),
+  budgetMin: z.number().finite(), budgetMax: z.number().finite(), venueAreaSqm: z.number().finite(),
+  brief: z.object({
+    rawText: z.string(), privateNotes: z.string(), isAligned: z.boolean(), alignedAt: z.string().optional(),
+    decoded: DecodedBriefSchema.nullable(),
+    alignmentQuestions: z.array(AlignmentQuestionSchema),
+    attachments: z.array(z.object({
+      id: z.string(), name: z.string(), path: z.string(), ext: z.string(), addedAt: z.string()
+    }))
+  }),
+  strategies: z.array(StrategyDirectionSchema),
+  mindmap: z.object({ nodes: z.array(z.object({
+    id: z.string(), parentId: z.string().nullable(), title: z.string(), detail: z.string(),
+    category: z.enum(['root', 'insight', 'zone', 'mechanic', 'material', 'viral']),
+    sourceDirectionId: z.string().optional(), costTag: z.string().optional(), adopted: z.boolean()
+  })) }),
+  references: z.array(ReferenceItemSchema),
+  deckSlides: z.array(DeckSlideSchema),
+  execution: z.object({
+    materials: z.array(MaterialItemSchema), budgetItems: z.array(BudgetItemSchema),
+    milestones: z.array(TimelineMilestoneSchema), summaryNotes: z.string(),
+    generatedFromDirectionId: z.string().optional(), updatedAt: z.string().optional()
+  })
+})
 
 function slugify(name: string): string {
   const cleaned = name
@@ -28,10 +102,68 @@ function slugify(name: string): string {
   return cleaned || `project-${Date.now()}`
 }
 
+function normalizedSourceUrl(value: string, includeHome = true): string {
+  try {
+    const url = parsePublicHttpUrl(value)
+    url.hash = ''
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^(utm_.+|fbclid|gclid|igshid|mc_cid|mc_eid)$/i.test(key)) url.searchParams.delete(key)
+    }
+    if (!includeHome && url.pathname === '/' && !url.search) return ''
+    url.searchParams.sort()
+    return url.href
+  } catch {
+    return ''
+  }
+}
+
+async function prepareWebCapture(url: string, coverBytes?: Uint8Array, fetchCover = true) {
+  const { preview, cover } = await captureWebUrl(url)
+  const remoteImageUrl = preview.remoteImageUrl
+  preview.remoteImageUrl = ''
+  if (coverBytes) return { preview, cover: Buffer.from(coverBytes) }
+  if (!fetchCover || !remoteImageUrl) return { preview }
+  if (cover) return { preview: { ...preview, remoteImageUrl }, cover }
+  try {
+    const origin = new URL(preview.finalUrl || url).origin
+    const downloaded = await downloadSafeCoverImage(remoteImageUrl, origin)
+    return { preview: { ...preview, remoteImageUrl }, cover: downloaded.buffer }
+  } catch {
+    preview.status = 'degraded'
+    preview.reasonCode = 'COVER_DOWNLOAD_FAILED'
+    preview.note = '已读取网页信息，但无法缓存封面。可手动添加图片。'
+    return { preview }
+  }
+}
+
+function writeTextAtomically(filePath: string, text: string): void {
+  const temp = `${filePath}.${randomUUID()}.tmp`
+  const fd = fs.openSync(temp, 'wx')
+  try {
+    try {
+      fs.writeFileSync(fd, text, 'utf-8')
+    } finally {
+      fs.closeSync(fd)
+    }
+    fs.renameSync(temp, filePath)
+  } finally {
+    fs.rmSync(temp, { force: true })
+  }
+}
+
+function writeTextIfChanged(filePath: string, text: string): void {
+  if (fs.lstatSync(filePath, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(filePath, 'utf-8') === text) return
+  writeTextAtomically(filePath, text)
+}
+
 export class LocalWorkspaceStore {
   private readonly dataDir: string
   private readonly storeFile: string
   private readonly projectsRootDir: string
+  private readonly pendingLibraryDocuments = new Map<string, number>()
+  private readonly refetchSeqMap = new Map<string, {
+    requested: number; applied: number; reasonCode: WebClipResult['reasonCode']
+  }>()
   private state: PersistedData
 
   constructor(baseDir: string) {
@@ -42,56 +174,91 @@ export class LocalWorkspaceStore {
     fs.mkdirSync(this.dataDir, { recursive: true })
     fs.mkdirSync(this.projectsRootDir, { recursive: true })
 
+    fs.mkdirSync(path.join(this.dataDir, 'library'), { recursive: true })
+    const libraryRoot = this.getLibraryFolderPath()
+    for (const bucket of ['media', 'files'] as const) fs.mkdirSync(path.join(libraryRoot, bucket), { recursive: true })
+    this.cleanupOldLibraryTemps()
     this.state = this.loadOrSeed()
     this.syncAllProjectContexts()
   }
 
   private loadOrSeed(): PersistedData {
     if (fs.existsSync(this.storeFile)) {
+      let restored: PersistedData | undefined
+      let migrate = false
       try {
         const raw = fs.readFileSync(this.storeFile, 'utf-8')
         const parsed = JSON.parse(raw) as PersistedData
-        if (parsed && Array.isArray(parsed.projects) && Array.isArray(parsed.clients)) {
-          const defaults = createDefaultSettings()
-          parsed.settings = {
-            ...defaults,
-            ...(parsed.settings ?? {}),
-            providers: {
-              ...defaults.providers,
-              ...(parsed.settings?.providers ?? {})
-            },
-            routing: {
-              ...defaults.routing,
-              ...(parsed.settings?.routing ?? {})
-            }
-          }
-          parsed.recentRuns = Array.isArray(parsed.recentRuns) ? parsed.recentRuns : []
-          return parsed
+        if (!parsed || !Array.isArray(parsed.projects) || !Array.isArray(parsed.clients)) {
+          throw new Error('workspace.json 工作区结构无效')
         }
-      } catch {
-        // Fallback to fresh seed if corrupted
+        const projects = parsed.projects.flatMap((project) => {
+          const result = storedProjectSchema.safeParse(project)
+          return result.success ? [result.data] : []
+        })
+        const clients = parsed.clients.flatMap((client) => {
+          const result = storedClientSchema.safeParse(client)
+          return result.success ? [result.data] : []
+        })
+        const recovered = projects.length !== parsed.projects.length || clients.length !== parsed.clients.length
+        if (recovered) this.backupCorruptWorkspace('已跳过损坏的项目或客户记录')
+        const defaults = createDefaultSettings()
+        parsed.settings = {
+          ...defaults,
+          ...(parsed.settings ?? {}),
+          providers: { ...defaults.providers, ...parsed.settings?.providers },
+          routing: { ...defaults.routing, ...parsed.settings?.routing }
+        }
+        parsed.recentRuns = Array.isArray(parsed.recentRuns) ? parsed.recentRuns : []
+        parsed.libraryItems = (Array.isArray(parsed.libraryItems) ? parsed.libraryItems : []).flatMap((item, index) => {
+          const result = LibraryItemSchema.safeParse(item)
+          if (!result.success) {
+            console.warn(`已跳过损坏的资产库条目（索引 ${index}）`, result.error.issues)
+            return []
+          }
+          return [this.hydrateLibraryItem(result.data)]
+        })
+        migrate = parsed.version !== 2 || recovered
+        restored = { ...parsed, projects, clients, version: 2 }
+      } catch (error) {
+        this.backupCorruptWorkspace('工作区结构无效，将恢复示例数据', error)
+      }
+      if (restored) {
+        if (migrate) this.writeAtomic(restored)
+        return restored
       }
     }
 
     const seeded: PersistedData = {
-      version: 1,
+      version: 2,
       clients: createSeedClients(),
       projects: createSeedProjects(),
       settings: createDefaultSettings(),
-      recentRuns: []
+      recentRuns: [],
+      libraryItems: []
     }
     this.writeAtomic(seeded)
     return seeded
   }
 
+  private backupCorruptWorkspace(message: string, error?: unknown): void {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = path.join(this.dataDir, `workspace.corrupt-${timestamp}-${randomUUID()}.json`)
+    fs.copyFileSync(this.storeFile, backup, fs.constants.COPYFILE_EXCL)
+    console.warn(message, backup, error)
+  }
+
   private writeAtomic(data: PersistedData): void {
-    const tmpFile = `${this.storeFile}.tmp`
-    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8')
-    fs.renameSync(tmpFile, this.storeFile)
+    writeTextAtomically(this.storeFile, JSON.stringify(data, null, 2))
   }
 
   private persist(): void {
     this.writeAtomic(this.state)
+  }
+
+  private commit(next: PersistedData): void {
+    this.writeAtomic(next)
+    this.state = next
   }
 
   public getDataDir(): string {
@@ -100,12 +267,18 @@ export class LocalWorkspaceStore {
 
   public getProjectWorkspaceDir(projectId: string): string {
     const project = this.state.projects.find((p) => p.id === projectId)
-    const slug = project ? project.slug : projectId
-    const dir = path.join(this.projectsRootDir, slug)
-    fs.mkdirSync(path.join(dir, '.ae-context'), { recursive: true })
-    fs.mkdirSync(path.join(dir, 'brief'), { recursive: true })
-    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true })
-    fs.mkdirSync(path.join(dir, 'exports'), { recursive: true })
+    if (!project) throw new Error('未找到项目')
+    const slug = project.slug
+    if (!isSinglePathSegment(slug) || slug.startsWith('__')) throw new Error('项目目录名称无效')
+    const root = resolveContainedDirectory(this.dataDir, 'projects')
+    if (!root) throw new Error('找不到项目根目录')
+    fs.mkdirSync(path.join(root, slug), { recursive: true })
+    const dir = resolveContainedDirectory(root, slug)
+    if (!dir) throw new Error('项目目录超出工作区')
+    for (const folder of ['.ae-context', 'brief', 'assets', 'exports']) {
+      fs.mkdirSync(path.join(dir, folder), { recursive: true })
+      if (!resolveContainedDirectory(dir, folder)) throw new Error('项目子目录超出工作区')
+    }
     return dir
   }
 
@@ -116,13 +289,13 @@ export class LocalWorkspaceStore {
   }
 
   public resolveAssetFilePath(slug: string, fileName: string): string | null {
-    const safeSlug = path.basename(slug)
-    const safeFile = path.basename(fileName)
-    const candidate = path.join(this.projectsRootDir, safeSlug, 'assets', safeFile)
-    if (fs.existsSync(candidate)) {
-      return candidate
-    }
-    return null
+    if (!isSinglePathSegment(slug) || !safeLibraryFileName('media', fileName)) return null
+    if (slug === LIBRARY_ASSET_NAMESPACE) return this.resolveLibraryFile('media', fileName)
+    if (slug.startsWith('__') || !this.state.projects.some((project) => project.slug === slug)) return null
+    const root = resolveContainedDirectory(this.dataDir, 'projects')
+    const projectDir = root && resolveContainedDirectory(root, slug)
+    const assetsDir = projectDir && resolveContainedDirectory(projectDir, 'assets')
+    return assetsDir ? resolveContainedFile(assetsDir, fileName) : null
   }
 
   public syncProjectContextFiles(projectId: string): string {
@@ -189,23 +362,26 @@ export class LocalWorkspaceStore {
       project.brief.privateNotes || '（无）'
     ].join('\n')
 
-    fs.writeFileSync(path.join(ctxDir, 'client-brain.md'), clientMd, 'utf-8')
-    fs.writeFileSync(path.join(ctxDir, 'domain-preset.md'), presetMd, 'utf-8')
-    fs.writeFileSync(path.join(ctxDir, 'aligned-brief.md'), alignedLines, 'utf-8')
+    writeTextIfChanged(path.join(ctxDir, 'client-brain.md'), clientMd)
+    writeTextIfChanged(path.join(ctxDir, 'domain-preset.md'), presetMd)
+    writeTextIfChanged(path.join(ctxDir, 'aligned-brief.md'), alignedLines)
+    writeTextIfChanged(
+      path.join(ctxDir, 'library-refs.md'),
+      renderProjectLibraryContextMarkdown(project, client, this.state.libraryItems, referencedLibraryIds(this.state.projects))
+    )
 
     return dir
   }
 
   private syncAllProjectContexts(): void {
-    for (const project of this.state.projects) {
-      this.syncProjectContextFiles(project.id)
-    }
+    this.syncAffectedProjectContexts(this.state.projects.map((project) => project.id), [])
   }
 
   public getSnapshot(): WorkspaceStateSnapshot {
     return {
       clients: this.state.clients,
       projects: this.state.projects,
+      libraryItems: this.state.libraryItems,
       settings: this.state.settings,
       recentRuns: this.state.recentRuns.slice(0, 30),
       dataDir: this.dataDir
@@ -236,8 +412,20 @@ export class LocalWorkspaceStore {
   }
 
   public deleteClient(clientId: string): void {
-    this.state.clients = this.state.clients.filter((c) => c.id !== clientId)
-    this.persist()
+    const projects = this.state.projects.filter((project) => project.clientId === clientId)
+    const affectedItems = this.state.libraryItems.filter((item) => item.linkedClientIds.includes(clientId))
+    this.commit({
+      ...this.state,
+      clients: this.state.clients.filter((client) => client.id !== clientId),
+      projects: this.state.projects.map((project) => project.clientId === clientId ? { ...project, clientId: '' } : project),
+      libraryItems: this.state.libraryItems.map((item) => item.linkedClientIds.includes(clientId)
+        ? { ...item, linkedClientIds: item.linkedClientIds.filter((id) => id !== clientId) }
+        : item)
+    })
+    this.syncLibraryItemContexts(
+      [...affectedItems, ...affectedItems.flatMap((item) => this.getLibraryItem(item.id) ?? [])],
+      projects.map((project) => project.id)
+    )
   }
 
   public getProject(projectId: string): Project | undefined {
@@ -246,8 +434,10 @@ export class LocalWorkspaceStore {
 
   public createProject(input: CreateProjectInput): Project {
     const now = new Date().toISOString()
-    const id = `proj-${Date.now()}`
-    const slug = `${slugify(input.name)}-${String(Date.now()).slice(-4)}`
+    const uuid = randomUUID()
+    const id = `proj-${uuid}`
+    const slug = `${slugify(input.name)}-${uuid.slice(0, 8)}`
+    if (slug.startsWith('__')) throw new Error('项目目录名称使用了保留前缀')
 
     const project: Project = {
       id,
@@ -291,24 +481,615 @@ export class LocalWorkspaceStore {
   }
 
   public updateProject(project: Project): Project {
+    const current = this.getProject(project.id)
+    const slug = current?.slug ?? project.slug
+    if (!isSinglePathSegment(slug) || slug.startsWith('__') ||
+        (!current && this.state.projects.some((entry) => entry.slug === slug))) {
+      throw new Error('项目目录名称无效或已被使用')
+    }
     const next: Project = {
       ...project,
+      slug,
+      clientId: this.getClient(project.clientId) ? project.clientId : '',
+      references: project.references.map((reference) => reference.libraryItemId && !this.getLibraryItem(reference.libraryItemId)
+        ? { ...reference, libraryItemId: undefined }
+        : reference),
       updatedAt: new Date().toISOString()
     }
-    const idx = this.state.projects.findIndex((p) => p.id === next.id)
-    if (idx >= 0) {
-      this.state.projects[idx] = next
-    } else {
-      this.state.projects.unshift(next)
-    }
-    this.persist()
-    this.syncProjectContextFiles(next.id)
+    const remainingLinks = new Set(next.references.map((reference) => reference.libraryItemId))
+    const precedingLinks = new Set(current?.references.map((reference) => reference.libraryItemId))
+    const removedLinks = new Set(current?.references.flatMap(({ libraryItemId }) =>
+      libraryItemId && !remainingLinks.has(libraryItemId) ? [libraryItemId] : []))
+    const addedLinks = new Set(next.references.flatMap(({ libraryItemId }) =>
+      libraryItemId && !precedingLinks.has(libraryItemId) ? [libraryItemId] : []))
+    const affected: LibraryItem[] = []
+    const libraryItems = this.state.libraryItems.map((item) => {
+      if (addedLinks.has(item.id)) affected.push(item)
+      if (!removedLinks.has(item.id)) return item
+      const updated = { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== project.id) }
+      affected.push(item, updated)
+      return updated
+    })
+    this.commit({
+      ...this.state,
+      projects: current ? this.state.projects.map((entry) => entry.id === next.id ? next : entry)
+        : [next, ...this.state.projects],
+      libraryItems
+    })
+    this.syncLibraryItemContexts(affected, [next.id])
     return next
   }
 
   public deleteProject(projectId: string): void {
-    this.state.projects = this.state.projects.filter((p) => p.id !== projectId)
-    this.persist()
+    const referencedIds = referencedLibraryIds(this.state.projects.filter(({ id }) => id === projectId))
+    const affectedItems = this.state.libraryItems.filter((item) => item.linkedProjectIds.includes(projectId) || referencedIds.has(item.id))
+    this.commit({
+      ...this.state,
+      projects: this.state.projects.filter((project) => project.id !== projectId),
+      libraryItems: this.state.libraryItems.map((item) => item.linkedProjectIds.includes(projectId)
+        ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== projectId) }
+        : item)
+    })
+    this.syncLibraryItemContexts([
+      ...affectedItems, ...affectedItems.flatMap((item) => this.getLibraryItem(item.id) ?? [])
+    ])
+  }
+
+  public getLibraryFolderPath(): string {
+    const root = resolveContainedDirectory(this.dataDir, 'library')
+    if (!root) throw new Error('资产库目录超出工作区')
+    return root
+  }
+
+  private getLibraryBucketDir(bucket: LibraryBucket): string {
+    const directory = resolveContainedDirectory(this.getLibraryFolderPath(), bucket)
+    if (!directory) throw new Error('资产存储目录超出工作区')
+    return directory
+  }
+
+  private cleanupOldLibraryTemps(): void {
+    const cutoff = Date.now() - 60 * 60 * 1000
+    for (const dir of [this.getLibraryFolderPath(), this.getLibraryBucketDir('media'), this.getLibraryBucketDir('files')]) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.tmp')) continue
+        try {
+          const filePath = path.join(dir, entry.name)
+          if (fs.lstatSync(filePath).mtimeMs < cutoff) fs.rmSync(filePath, { force: true })
+        } catch (error) {
+          console.warn('无法清理资产库临时文件', entry.name, error)
+        }
+      }
+    }
+  }
+
+  private resolveLibraryFile(bucket: LibraryBucket, fileName: string): string | null {
+    if (!safeLibraryFileName(bucket, fileName)) return null
+    try {
+      return resolveContainedFile(this.getLibraryBucketDir(bucket), fileName)
+    } catch {
+      return null
+    }
+  }
+
+  private hydrateLibraryItem(item: LibraryItem): LibraryItem {
+    const coverPath = this.resolveLibraryFile('media', item.coverFileName)
+    const attachment = item.attachment
+    return {
+      ...item,
+      coverFileName: coverPath ? item.coverFileName : '',
+      imageUrl: coverPath ? item.imageUrl : '',
+      localAssetUrl: coverPath ? assetUrl(LIBRARY_ASSET_NAMESPACE, item.coverFileName) : '',
+      localImagePath: coverPath ?? '',
+      attachment: attachment ? {
+        ...attachment,
+        localFilePath: this.resolveLibraryFile(attachment.storageBucket, attachment.storedFileName) ?? ''
+      } : undefined
+    }
+  }
+
+  private writeLibraryMediaBuffer(buffer: Buffer, ext: string) {
+    return writeContentAddressedRaster(this.getLibraryBucketDir('media'), ext, buffer)
+  }
+
+  private saveRaster(buffer: Buffer) {
+    if (buffer.length > MAX_RASTER_BYTES) throw new Error('图片大于 10 MB')
+    const detected = sniffRasterImage(buffer)
+    if (!detected) throw new Error('只支持 PNG、JPEG、WebP 或 GIF 图片')
+    return { ...this.writeLibraryMediaBuffer(buffer, detected.ext), ...detected }
+  }
+
+  private cleanupUnreferencedLibraryFile(bucket: LibraryBucket, fileName: string): void {
+    if (!safeLibraryFileName(bucket, fileName) ||
+        (bucket === 'files' && this.pendingLibraryDocuments.has(fileName))) return
+    const referenced = this.state.libraryItems.some((item) =>
+      (bucket === 'media' && item.coverFileName === fileName) ||
+      (item.attachment?.storageBucket === bucket && item.attachment.storedFileName === fileName)
+    )
+    if (referenced) return
+    try {
+      // Remove the directory entry, never the target of a symlink.
+      fs.unlinkSync(path.join(this.getLibraryBucketDir(bucket), fileName))
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'EBUSY') console.warn('无法清理未引用的资产文件', fileName, error)
+    }
+  }
+
+  public syncAffectedProjectContexts(projectIds: Iterable<string>, clientIds: Iterable<string>): void {
+    const projects = new Set(projectIds)
+    const clients = new Set(clientIds)
+    for (const project of this.state.projects) {
+      if (!projects.has(project.id) && !clients.has(project.clientId)) continue
+      try {
+        this.syncProjectContextFiles(project.id)
+      } catch (error) {
+        console.warn('无法同步项目上下文', project.id, error)
+      }
+    }
+  }
+
+  private syncLibraryItemContexts(items: LibraryItem[], extraProjectIds: string[] = []): void {
+    const ids = new Set(items.map((item) => item.id))
+    const projects = new Set([...extraProjectIds, ...items.flatMap((item) => item.linkedProjectIds)])
+    const clients = new Set(items.flatMap((item) => item.linkedClientIds))
+    // Unlinked starred items could have been featured before the change.
+    const potentiallyFeatured = items.filter((item) => item.isStarred && !item.linkedProjectIds.length && !item.linkedClientIds.length)
+    for (const project of this.state.projects) {
+      if (potentiallyFeatured.some((item) => !item.eventTypes.length || item.eventTypes.includes(project.eventType)) ||
+          project.references.some((reference) => reference.libraryItemId && ids.has(reference.libraryItemId))) {
+        projects.add(project.id)
+      }
+    }
+    this.syncAffectedProjectContexts(projects, clients)
+  }
+
+  public listLibraryItems(): LibraryItem[] {
+    return this.state.libraryItems
+  }
+
+  public getLibraryItem(id: string): LibraryItem | undefined {
+    return this.state.libraryItems.find((item) => item.id === id)
+  }
+
+  private requireLibraryItem(id: string): LibraryItem {
+    const item = this.getLibraryItem(id)
+    if (!item) throw new Error('未找到资产库条目')
+    return item
+  }
+
+  private newLibraryItem(input: Pick<LibraryItem, 'kind' | 'title'> & Partial<LibraryItem>): LibraryItem {
+    const now = new Date().toISOString()
+    return LibraryItemSchema.parse({ ...input, id: randomUUID(), createdAt: now, updatedAt: now })
+  }
+
+  private commitLibraryItem(input: LibraryItem, project?: Project): LibraryItem {
+    const before = this.getLibraryItem(input.id)
+    const item = this.hydrateLibraryItem(LibraryItemSchema.parse({
+      ...input,
+      linkedClientIds: [...new Set(input.linkedClientIds)].filter((id) => Boolean(this.getClient(id))),
+      linkedProjectIds: [...new Set(input.linkedProjectIds)].filter((id) => Boolean(this.getProject(id))),
+      updatedAt: new Date(Math.max(Date.now(), (Date.parse(before?.updatedAt ?? '') || 0) + 1)).toISOString()
+    }))
+    if (before && isDeepStrictEqual(before, { ...item, updatedAt: before.updatedAt }) &&
+        (!project || this.getProject(project.id) === project)) return before
+    const libraryItems = before
+      ? this.state.libraryItems.map((entry) => entry.id === item.id ? item : entry)
+      : [item, ...this.state.libraryItems]
+    const removedProjectIds = new Set(before?.linkedProjectIds.filter((id) => !item.linkedProjectIds.includes(id)))
+    const projects = this.state.projects.map((entry) => {
+      if (entry.id === project?.id) return project
+      if (!removedProjectIds.has(entry.id) || !entry.references.some((ref) => ref.libraryItemId === item.id)) return entry
+      return {
+        ...entry,
+        references: entry.references.map((ref) => ref.libraryItemId === item.id ? { ...ref, libraryItemId: undefined } : ref)
+      }
+    })
+
+    this.commit({ ...this.state, libraryItems, projects })
+    if (before?.coverFileName && before.coverFileName !== item.coverFileName) {
+      this.cleanupUnreferencedLibraryFile('media', before.coverFileName)
+    }
+    this.syncLibraryItemContexts(before ? [before, item] : [item], [...removedProjectIds, ...(project ? [project.id] : [])])
+    return item
+  }
+
+  public saveLibraryItem(input: SaveLibraryItemInput): LibraryItem {
+    const { id, ...fields } = SaveLibraryItemInputSchema.parse(input)
+    if (id) {
+      const current = this.requireLibraryItem(id)
+      const definedFields = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as typeof fields
+      delete definedFields.kind
+      // Capture operations establish the origin of a cached cover.
+      if (definedFields.imageUrl) delete definedFields.imageUrl
+      return this.commitLibraryItem({ ...current, ...definedFields })
+    }
+    return this.commitLibraryItem(this.newLibraryItem({ ...fields, kind: fields.kind ?? 'note', title: fields.title! }))
+  }
+
+  public deleteLibraryItem(itemId: string): void {
+    const before = this.getLibraryItem(itemId)
+    if (!before) return
+    const affected: string[] = []
+    const projects = this.state.projects.map((project) => {
+      if (!project.references.some((ref) => ref.libraryItemId === itemId)) return project
+      affected.push(project.id)
+      return {
+        ...project,
+        references: project.references.map((ref) => ref.libraryItemId === itemId ? { ...ref, libraryItemId: undefined } : ref)
+      }
+    })
+    this.commit({ ...this.state, projects, libraryItems: this.state.libraryItems.filter((item) => item.id !== itemId) })
+    this.refetchSeqMap.delete(itemId)
+    this.cleanupUnreferencedLibraryFile('media', before.coverFileName)
+    if (before.attachment) this.cleanupUnreferencedLibraryFile(before.attachment.storageBucket, before.attachment.storedFileName)
+    this.syncLibraryItemContexts([before], affected)
+  }
+
+  public addLibraryThought(itemId: string, content: string): LibraryItem {
+    const item = this.requireLibraryItem(itemId)
+    const now = new Date().toISOString()
+    const thought = { id: randomUUID(), content: content.trim(), createdAt: now, updatedAt: now }
+    return this.commitLibraryItem({ ...item, thoughtLog: [...item.thoughtLog, thought] })
+  }
+
+  public updateLibraryThought(itemId: string, thoughtId: string, content: string): LibraryItem {
+    const item = this.requireLibraryItem(itemId)
+    if (!item.thoughtLog.some((thought) => thought.id === thoughtId)) throw new Error('未找到资产想法')
+    const thoughtLog = item.thoughtLog.map((thought) => thought.id === thoughtId
+      ? { ...thought, content: content.trim(), updatedAt: new Date().toISOString() }
+      : thought)
+    return this.commitLibraryItem({ ...item, thoughtLog })
+  }
+
+  public deleteLibraryThought(itemId: string, thoughtId: string): LibraryItem {
+    const item = this.requireLibraryItem(itemId)
+    return this.commitLibraryItem({ ...item, thoughtLog: item.thoughtLog.filter((thought) => thought.id !== thoughtId) })
+  }
+
+  private findLibraryItemByUrl(url: string, includeHome = true): LibraryItem | undefined {
+    const key = normalizedSourceUrl(url, includeHome)
+    return key ? this.state.libraryItems.find((item) => normalizedSourceUrl(item.sourceUrl, includeHome) === key) : undefined
+  }
+
+  private commitWebCapture(item: LibraryItem, preview: WebClipResult, cover?: Buffer) {
+    const fileName = cover ? this.saveRaster(cover).fileName : ''
+    try {
+      const result = this.commitLibraryItem({
+        ...item,
+        webFetchStatus: preview.status,
+        webFetchNote: preview.note.slice(0, 300),
+        fetchedAt: new Date().toISOString(),
+        coverFileName: fileName || item.coverFileName,
+        imageUrl: fileName ? preview.remoteImageUrl : item.localAssetUrl ? item.imageUrl : ''
+      })
+      return { item: result, preview: { ...preview, coverCached: Boolean(fileName && result.localAssetUrl) } }
+    } finally {
+      if (fileName) this.cleanupUnreferencedLibraryFile('media', fileName)
+    }
+  }
+
+  public async createLibraryItemFromUrl(input: CreateLibraryFromUrlInput) {
+    const url = parsePublicHttpUrl(input.url).href
+    const existing = () => input.forceCreate ? undefined : this.findLibraryItemByUrl(url)
+    const duplicate = existing()
+    if (duplicate) return { item: duplicate, deduplicated: true as const }
+    const { preview, cover } = await prepareWebCapture(url, input.coverBytes)
+    const latest = existing() ?? (!input.forceCreate && preview.finalUrl ? this.findLibraryItemByUrl(preview.finalUrl) : undefined)
+    if (latest) return { item: latest, deduplicated: true as const }
+
+    const item = this.newLibraryItem({
+      ...input.defaults,
+      kind: preview.detectedKind,
+      captureSource: 'web_clip',
+      title: input.title?.trim() || preview.title,
+      description: input.description ?? preview.description,
+      sourceName: input.sourceName ?? preview.sourceName,
+      sourceUrl: url
+    })
+    return this.commitWebCapture(item, preview, cover)
+  }
+
+  public async refetchLibraryItemUrl(itemId: string, overwriteText = false) {
+    const before = this.requireLibraryItem(itemId)
+    if (!before.sourceUrl) throw new Error('该资产没有来源链接')
+    const replaceCover = overwriteText || !before.coverFileName
+    const sequence = this.refetchSeqMap.get(itemId) ?? { requested: 0, applied: 0, reasonCode: 'OK' as const }
+    this.refetchSeqMap.set(itemId, sequence)
+    const request = ++sequence.requested
+    const { preview, cover } = await prepareWebCapture(before.sourceUrl, undefined, replaceCover)
+    const latest = this.requireLibraryItem(itemId)
+    if (latest.sourceUrl !== before.sourceUrl) throw new Error('来源链接已更改，请重新抓取')
+    if (request < sequence.applied) {
+      return {
+        item: latest,
+        preview: {
+          ...preview, status: latest.webFetchStatus === 'none' ? preview.status : latest.webFetchStatus,
+          reasonCode: sequence.reasonCode, note: latest.webFetchNote, remoteImageUrl: '', coverCached: false
+        }
+      }
+    }
+    const canReplace = preview.status === 'ok' || preview.reasonCode === 'COVER_DOWNLOAD_FAILED'
+    const pick = (key: 'title' | 'description' | 'sourceName'): string =>
+      canReplace && preview[key] && (!latest[key].trim() || (key === 'title' && overwriteText && before[key] === latest[key]))
+        ? preview[key]
+        : latest[key]
+
+    const coverUnchanged = latest.coverFileName === before.coverFileName && latest.imageUrl === before.imageUrl
+    const applyCover = replaceCover && coverUnchanged
+    const result = this.commitWebCapture({
+      ...latest,
+      title: pick('title'),
+      description: pick('description'),
+      sourceName: pick('sourceName')
+    }, preview, applyCover ? cover : undefined)
+    sequence.applied = request
+    sequence.reasonCode = preview.reasonCode
+    return result
+  }
+
+  private findLibraryItemByAttachment(attachment: LibraryAttachment): LibraryItem | undefined {
+    return this.state.libraryItems.find((item) => item.attachment?.storageBucket === attachment.storageBucket &&
+      item.attachment.sha256 === attachment.sha256)
+  }
+
+  private importLibraryRaster(
+    buffer: Buffer,
+    captureSource: 'file_import' | 'clipboard',
+    title: string,
+    defaults?: LibraryImportDefaults,
+    fileName?: string
+  ) {
+    const media = this.saveRaster(buffer)
+    try {
+      const item = this.newLibraryItem({
+        ...defaults, kind: 'image', captureSource, title, coverFileName: media.fileName,
+        attachment: {
+          storageBucket: 'media', storedFileName: media.fileName, originalFileName: fileName || `剪贴板.${media.ext}`,
+          ext: media.ext, mimeType: media.mimeType, sha256: media.sha256, sizeBytes: media.sizeBytes,
+          localFilePath: '', parseStatus: 'none', parseNote: ''
+        }
+      })
+      const duplicate = this.findLibraryItemByAttachment(item.attachment!)
+      if (duplicate) return { item: duplicate, deduplicated: true }
+      return { item: this.commitLibraryItem(item), deduplicated: false }
+    } finally {
+      this.cleanupUnreferencedLibraryFile('media', media.fileName)
+    }
+  }
+
+  private async importLibraryDocument(
+    source: string,
+    fileName: string,
+    ext: string,
+    mimeType: string,
+    defaults?: LibraryImportDefaults
+  ) {
+    const pending = this.pendingLibraryDocuments
+    let reservedFileName: string | undefined
+    let archived = false
+    try {
+      const doc = await archiveLibraryDocument(this.getLibraryBucketDir('files'), ext, source, (fileName) => {
+        reservedFileName = fileName
+        pending.set(fileName, (pending.get(fileName) ?? 0) + 1)
+      })
+      archived = true
+      const attachment: LibraryAttachment = {
+        storageBucket: 'files', storedFileName: doc.fileName, originalFileName: fileName, ext, mimeType,
+        sha256: doc.sha256, sizeBytes: doc.sizeBytes, localFilePath: '', parseStatus: 'none', parseNote: ''
+      }
+      const existing = this.findLibraryItemByAttachment(attachment)
+      if (existing) return { item: existing, deduplicated: true }
+      const { parseStatus, parseNote, excerpt } = await parseLibraryDocument(doc.filePath, fileName, doc.sizeBytes)
+      const duplicate = this.findLibraryItemByAttachment(attachment)
+      if (duplicate) return { item: duplicate, deduplicated: true }
+
+      const item = this.newLibraryItem({
+        ...defaults, kind: 'document', captureSource: 'file_import', title: fileName.slice(0, 200),
+        attachment: { ...attachment, parseStatus, parseNote },
+        extractedExcerpt: excerpt
+      })
+      return { item: this.commitLibraryItem(item), deduplicated: false }
+    } finally {
+      if (reservedFileName) {
+        const remaining = (pending.get(reservedFileName) ?? 1) - 1
+        if (remaining) pending.set(reservedFileName, remaining)
+        else pending.delete(reservedFileName)
+        if (archived) this.cleanupUnreferencedLibraryFile('files', reservedFileName)
+      }
+    }
+  }
+
+  public async importLibraryFilePaths(paths: string[], defaults?: LibraryImportDefaults): Promise<ImportLibraryFilesResult> {
+    if (paths.length > 50) throw new Error('每次最多导入 50 个文件')
+    const result: ImportLibraryFilesResult = { imported: [], deduplicatedIds: [], failed: [] }
+    const deduplicatedIds = new Set<string>()
+    for (const source of paths) {
+      const fileName = path.basename(source).slice(0, 260)
+      const ext = path.extname(fileName).toLowerCase()
+      const mimeType = LIBRARY_DOCUMENT_MIME_TYPES.get(ext)
+      try {
+        if (!path.isAbsolute(source)) throw new Error('请选择本地文件的绝对路径')
+        const imported = mimeType
+          ? await this.importLibraryDocument(source, fileName, ext.slice(1), mimeType, defaults)
+          : RASTER_MIME_TYPES.has(ext)
+            ? this.importLibraryRaster(readLibraryImageFile(source), 'file_import', fileName.slice(0, 200), defaults, fileName)
+            : null
+        if (!imported) throw new Error('不支持此文件格式')
+        if (imported.deduplicated) deduplicatedIds.add(imported.item.id)
+        else result.imported.push(imported.item)
+      } catch (error) {
+        result.failed.push({ fileName, reason: error instanceof Error ? error.message : '文件导入失败' })
+      }
+    }
+    return {
+      ...result,
+      imported: result.imported.flatMap((item) => this.getLibraryItem(item.id) ?? []),
+      deduplicatedIds: [...deduplicatedIds].filter((id) => this.getLibraryItem(id))
+    }
+  }
+
+  public importLibraryClipboardImage(buffer: Buffer, title?: string, defaults?: LibraryImportDefaults): LibraryItem {
+    return this.importLibraryRaster(buffer, 'clipboard', title?.trim() || '剪贴板图片', defaults).item
+  }
+
+  public setLibraryItemCoverBuffer(itemId: string, buffer: Buffer): LibraryItem {
+    const latest = this.requireLibraryItem(itemId)
+    const media = this.saveRaster(buffer)
+    try {
+      return this.commitLibraryItem({ ...latest, coverFileName: media.fileName })
+    } finally {
+      this.cleanupUnreferencedLibraryFile('media', media.fileName)
+    }
+  }
+
+  private requireProjectReference(projectId: string, referenceId: string): { project: Project; reference: ReferenceItem } {
+    const project = this.getProject(projectId)
+    const reference = project?.references.find((entry) => entry.id === referenceId)
+    if (!project || !reference) throw new Error('未找到项目参考')
+    return { project, reference }
+  }
+
+  private findPromotedItem(project: Project, reference: ReferenceItem): LibraryItem | undefined {
+    return (reference.libraryItemId ? this.getLibraryItem(reference.libraryItemId) : undefined) ??
+      this.state.libraryItems.find((item) => item.originRef?.projectId === project.id && item.originRef.referenceId === reference.id) ??
+      this.findLibraryItemByUrl(reference.sourceUrl, false)
+  }
+
+  private readProjectReferenceCover(project: Project, reference: ReferenceItem): Buffer | undefined {
+    const name = reference.localImagePath
+      ? path.basename(reference.localImagePath)
+      : reference.localAssetUrl.split('/').at(-1)
+    if (!name) return undefined
+    try {
+      const fileName = reference.localImagePath ? name : decodeURIComponent(name)
+      const file = this.resolveAssetFilePath(project.slug, fileName)
+      return file ? readLibraryImageFile(file, true) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  public async promoteReferenceToLibrary(input: PromoteReferenceInput) {
+    const before = this.requireProjectReference(input.projectId, input.referenceId)
+    let cover = this.readProjectReferenceCover(before.project, before.reference)
+    let downloaded: Buffer | undefined
+    if (!cover && before.reference.imageUrl &&
+        (input.forceCreate || !this.findPromotedItem(before.project, before.reference))) {
+      try {
+        downloaded = (await downloadSafeCoverImage(before.reference.imageUrl)).buffer
+      } catch {
+        // The original source URL remains available when a cover cannot be cached.
+      }
+      const latest = this.requireProjectReference(input.projectId, input.referenceId)
+      cover = this.readProjectReferenceCover(latest.project, latest.reference) ??
+        (latest.reference.imageUrl === before.reference.imageUrl ? downloaded : undefined)
+    }
+    const { project, reference } = this.requireProjectReference(input.projectId, input.referenceId)
+    const duplicate = input.forceCreate ? undefined : this.findPromotedItem(project, reference)
+    const coverFileName = cover && !duplicate?.localAssetUrl && sniffRasterImage(cover)
+      ? this.saveRaster(cover).fileName : ''
+
+    try {
+      const item = duplicate ?? this.newLibraryItem({
+        kind: reference.type === 'ai_concept' ? 'image'
+          : reference.sourceUrl ? 'web_link' : coverFileName || reference.imageUrl ? 'image' : 'note',
+        captureSource: 'project_ref',
+        title: reference.title.trim().slice(0, 200) || '项目参考',
+        category: reference.category,
+        eventTypes: [project.eventType],
+        tags: reference.tags.slice(0, 30).map((tag) => tag.slice(0, 40)),
+        highlights: reference.highlights.slice(0, 20).map((highlight) => highlight.slice(0, 300)),
+        sourceName: reference.sourceName.slice(0, 80),
+        sourceUrl: reference.sourceUrl.slice(0, 2048),
+        imageUrl: coverFileName && cover === downloaded ? normalizedSourceUrl(reference.imageUrl) : '',
+        brandName: reference.brandName ?? '',
+        summaryNotes: reference.notes ?? '',
+        isStarred: reference.isStarred,
+        accentGradient: reference.accentGradient,
+        originRef: { projectId: project.id, projectName: project.name, referenceId: reference.id }
+      })
+      const nextProject = reference.libraryItemId === item.id ? project : {
+        ...project,
+        references: project.references.map((entry) => entry.id === reference.id ? { ...entry, libraryItemId: item.id } : entry),
+        updatedAt: new Date().toISOString()
+      }
+      const updatedItem = this.commitLibraryItem({
+        ...item,
+        category: input.category ?? item.category,
+        tags: input.tags ?? item.tags,
+        brandName: input.brandName ?? item.brandName,
+        summaryNotes: input.summaryNotes ?? item.summaryNotes,
+        coverFileName: coverFileName || item.coverFileName,
+        linkedProjectIds: [...item.linkedProjectIds, project.id],
+        linkedClientIds: [...item.linkedClientIds, project.clientId, ...(input.extraClientIds ?? [])]
+      }, nextProject)
+      return { item: updatedItem, project: nextProject }
+    } finally {
+      if (coverFileName) this.cleanupUnreferencedLibraryFile('media', coverFileName)
+    }
+  }
+
+  public addLibraryItemToProject(input: AddLibraryToProjectInput) {
+    const item = this.requireLibraryItem(input.libraryItemId)
+    const project = this.getProject(input.projectId)
+    if (!project) throw new Error('未找到项目')
+    const duplicate = project.references.find((ref) => ref.libraryItemId === item.id)
+    if (duplicate && item.linkedProjectIds.includes(project.id)) return { item, project, reference: duplicate }
+
+    const cover = !duplicate ? this.resolveLibraryFile('media', item.coverFileName) : null
+    const fileName = cover ? `lib-${item.coverFileName}` : ''
+    const assets = cover ? this.getProjectAssetsDir(project.id) : ''
+    const localImagePath = cover ? path.join(assets, fileName) : ''
+    const copyCover = cover && !resolveContainedFile(assets, fileName)
+    if (copyCover) fs.copyFileSync(cover, localImagePath, fs.constants.COPYFILE_EXCL)
+
+    const reference: ReferenceItem = duplicate ?? {
+      id: randomUUID(),
+      type: item.kind === 'image' ? 'visual_ref' : 'case_study',
+      title: item.title,
+      sourceName: item.sourceName,
+      sourceUrl: item.sourceUrl,
+      imageUrl: cover ? item.imageUrl : '',
+      localImagePath,
+      localAssetUrl: cover ? assetUrl(project.slug, fileName) : '',
+      category: input.category ?? toReferenceCategory(item.category),
+      highlights: item.highlights,
+      tags: item.tags,
+      linkedZone: input.linkedZone ?? '',
+      isStarred: item.isStarred,
+      accentGradient: item.accentGradient,
+      libraryItemId: item.id,
+      notes: item.kind === 'note' && item.description
+        ? [item.description, item.summaryNotes].filter(Boolean).join('\n\n').slice(0, 20000)
+        : item.summaryNotes || item.extractedExcerpt,
+      brandName: item.brandName,
+      libraryKind: item.kind
+    }
+    const nextProject = duplicate ? project : {
+      ...project, references: [reference, ...project.references], updatedAt: new Date().toISOString()
+    }
+    try {
+      const updated = this.commitLibraryItem({ ...item, linkedProjectIds: [...item.linkedProjectIds, project.id] }, nextProject)
+      return { item: updated, project: nextProject, reference }
+    } catch (error) {
+      if (copyCover) {
+        try {
+          fs.rmSync(localImagePath, { force: true })
+        } catch (cleanupError) {
+          console.warn('无法清理未提交的项目封面', cleanupError)
+        }
+      }
+      throw error
+    }
+  }
+
+  public resolveLibraryItemTargetFile(itemId: string, target: 'attachment' | 'cover'): string | null {
+    const item = this.getLibraryItem(itemId)
+    if (!item) return null
+    if (target === 'cover') return this.resolveLibraryFile('media', item.coverFileName)
+    return item.attachment
+      ? this.resolveLibraryFile(item.attachment.storageBucket, item.attachment.storedFileName)
+      : null
   }
 
   public getSettings(): AISettings {

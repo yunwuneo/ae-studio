@@ -1,4 +1,14 @@
 import type {
+  AddLibraryToProjectInput,
+  CreateLibraryFromUrlInput,
+  ImportClipboardImageInput,
+  ImportLibraryFilesResult,
+  LibraryImportDefaults,
+  LibraryItem,
+  PromoteReferenceInput,
+  SaveLibraryItemInput,
+  SetLibraryCoverBytesInput,
+  WebClipResult,
   AIProviderKind,
   AISettings,
   AgentRunRecord,
@@ -34,6 +44,25 @@ export const IPC_CHANNELS = {
   AI_STREAM_EVENT: 'ai:stream-event',
   RESEARCH_SEARCH_IMAGES: 'research:search-images',
   RESEARCH_CACHE_REFERENCE: 'research:cache-reference',
+  LIBRARY_LIST: 'library:list',
+  LIBRARY_SAVE: 'library:save',
+  LIBRARY_DELETE: 'library:delete',
+  LIBRARY_ADD_THOUGHT: 'library:add-thought',
+  LIBRARY_UPDATE_THOUGHT: 'library:update-thought',
+  LIBRARY_DELETE_THOUGHT: 'library:delete-thought',
+  LIBRARY_PREVIEW_URL: 'library:preview-url',
+  LIBRARY_CREATE_FROM_URL: 'library:create-from-url',
+  LIBRARY_REFETCH_URL: 'library:refetch-url',
+  LIBRARY_IMPORT_FILES_DIALOG: 'library:import-files-dialog',
+  LIBRARY_IMPORT_FILE_PATHS: 'library:import-file-paths',
+  LIBRARY_IMPORT_CLIPBOARD_IMAGE: 'library:import-clipboard-image',
+  LIBRARY_SET_COVER_DIALOG: 'library:set-cover-dialog',
+  LIBRARY_SET_COVER_BYTES: 'library:set-cover-bytes',
+  LIBRARY_OPEN_FILE: 'library:open-file',
+  LIBRARY_REVEAL_FILE: 'library:reveal-file',
+  LIBRARY_OPEN_FOLDER: 'library:open-folder',
+  LIBRARY_PROMOTE_FROM_PROJECT: 'library:promote-from-project',
+  LIBRARY_ADD_TO_PROJECT: 'library:add-to-project',
   EXPORT_PPTX: 'export:pptx',
   EXPORT_XLSX: 'export:xlsx',
   EXPORT_MARKDOWN: 'export:markdown',
@@ -49,7 +78,46 @@ export interface ImportBriefResult {
   parseNote?: string
 }
 
-export interface AEStudioAPI {
+export type LibraryFileTarget = 'attachment' | 'cover'
+
+export interface LibraryWebCaptureResult {
+  item: LibraryItem
+  preview: WebClipResult
+  deduplicated?: false
+}
+
+export type CreateLibraryFromUrlResult = LibraryWebCaptureResult | { item: LibraryItem; deduplicated: true }
+
+export type LibraryCoverDialogResult = { canceled: true } | { canceled: false; item: LibraryItem }
+
+export interface LibraryProjectResult {
+  item: LibraryItem
+  project: Project
+}
+
+export interface LibraryAPI {
+  listLibraryItems: () => Promise<LibraryItem[]>
+  saveLibraryItem: (input: SaveLibraryItemInput) => Promise<LibraryItem>
+  deleteLibraryItem: (itemId: string) => Promise<{ ok: boolean }>
+  addLibraryThought: (itemId: string, content: string) => Promise<LibraryItem>
+  updateLibraryThought: (itemId: string, thoughtId: string, content: string) => Promise<LibraryItem>
+  deleteLibraryThought: (itemId: string, thoughtId: string) => Promise<LibraryItem>
+  previewLibraryUrl: (url: string) => Promise<WebClipResult>
+  createLibraryItemFromUrl: (input: CreateLibraryFromUrlInput) => Promise<CreateLibraryFromUrlResult>
+  refetchLibraryItemUrl: (itemId: string, overwriteText?: boolean) => Promise<LibraryWebCaptureResult>
+  importLibraryFilesDialog: (defaults?: LibraryImportDefaults) => Promise<ImportLibraryFilesResult>
+  importLibraryFilePaths: (filePaths: string[], defaults?: LibraryImportDefaults) => Promise<ImportLibraryFilesResult>
+  importLibraryClipboardImage: (input: ImportClipboardImageInput) => Promise<LibraryItem>
+  setLibraryItemCoverDialog: (itemId: string) => Promise<LibraryCoverDialogResult>
+  setLibraryItemCoverBytes: (input: SetLibraryCoverBytesInput) => Promise<LibraryItem>
+  openLibraryItemFile: (itemId: string, target: LibraryFileTarget) => Promise<{ ok: boolean }>
+  revealLibraryItemFile: (itemId: string, target: LibraryFileTarget) => Promise<{ ok: boolean }>
+  openLibraryFolder: () => Promise<{ ok: boolean }>
+  promoteReferenceToLibrary: (input: PromoteReferenceInput) => Promise<LibraryProjectResult>
+  addLibraryItemToProject: (input: AddLibraryToProjectInput) => Promise<LibraryProjectResult & { reference: ReferenceItem }>
+}
+
+export interface AEStudioAPI extends LibraryAPI {
   getPlatform: () => Promise<NodeJS.Platform>
   getPathForFile: (file: File) => string
   getWorkspaceState: () => Promise<WorkspaceStateSnapshot>

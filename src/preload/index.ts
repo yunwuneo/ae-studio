@@ -32,6 +32,44 @@ const api: AEStudioAPI = {
   searchWebReferences: (query) => ipcRenderer.invoke(IPC_CHANNELS.RESEARCH_SEARCH_IMAGES, query),
   cacheReferenceToProject: (input) =>
     ipcRenderer.invoke(IPC_CHANNELS.RESEARCH_CACHE_REFERENCE, input),
+  listLibraryItems: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_LIST),
+  saveLibraryItem: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_SAVE, input),
+  deleteLibraryItem: (itemId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_DELETE, itemId),
+  addLibraryThought: (itemId, content) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_ADD_THOUGHT, itemId, content),
+  updateLibraryThought: (itemId, thoughtId, content) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_UPDATE_THOUGHT, itemId, thoughtId, content),
+  deleteLibraryThought: (itemId, thoughtId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_DELETE_THOUGHT, itemId, thoughtId),
+  previewLibraryUrl: (url) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_PREVIEW_URL, url),
+  createLibraryItemFromUrl: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CREATE_FROM_URL, input),
+  refetchLibraryItemUrl: (itemId, overwriteText) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_REFETCH_URL, itemId, overwriteText),
+  importLibraryFilesDialog: (defaults) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_IMPORT_FILES_DIALOG, defaults),
+  importLibraryFilePaths: (filePaths, defaults) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_IMPORT_FILE_PATHS, filePaths, defaults),
+  importLibraryClipboardImage: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_IMPORT_CLIPBOARD_IMAGE, input),
+  setLibraryItemCoverDialog: (itemId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_SET_COVER_DIALOG, itemId),
+  setLibraryItemCoverBytes: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_SET_COVER_BYTES, input),
+  openLibraryItemFile: (itemId, target) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_OPEN_FILE, itemId, target),
+  revealLibraryItemFile: (itemId, target) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_REVEAL_FILE, itemId, target),
+  openLibraryFolder: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_OPEN_FOLDER),
+  promoteReferenceToLibrary: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_PROMOTE_FROM_PROJECT, input),
+  addLibraryItemToProject: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_ADD_TO_PROJECT, input),
   exportPptx: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PPTX, projectId),
   exportXlsx: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_XLSX, projectId),
   exportMarkdown: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_MARKDOWN, projectId),

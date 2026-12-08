@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { LibraryAPI } from '@shared/ipc'
 import type {
   AICapability,
   AISettings,
@@ -7,6 +8,7 @@ import type {
   ClientProfile,
   CreateProjectInput,
   ExecutionSubView,
+  LibraryItem,
   Project,
   ProjectStage,
   ProviderDetectionResult,
@@ -53,17 +55,40 @@ function extractLatestThinkingLine(buffer: string): string {
   return last.length > 100 ? `…${last.slice(-98)}` : last
 }
 
-interface WorkspaceStore {
+export interface LibraryNavContext {
+  clientId?: string
+  projectId?: string
+  assetId?: string
+  scope?: 'library'
+}
+
+function upsertLibraryItems(current: LibraryItem[], incoming: LibraryItem[]): LibraryItem[] {
+  const previous = new Map(current.map((item) => [item.id, item]))
+  const updates = new Map(incoming.map((item) => [item.id, item]))
+  return [
+    ...incoming.filter((item) => !previous.has(item.id)).reverse(),
+    ...current.map((item) => {
+      const updated = updates.get(item.id)
+      return updated && updated.updatedAt >= item.updatedAt ? updated : item
+    })
+  ]
+}
+
+interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   initialized: boolean
   platform: NodeJS.Platform
   dataDir: string
   clients: ClientProfile[]
   projects: Project[]
+  libraryItems: LibraryItem[]
+  deletedLibraryIds: ReadonlySet<string>
   settings: AISettings | null
   recentRuns: AgentRunRecord[]
   detections: ProviderDetectionResult[]
 
   navSection: NavSection
+  libraryNavContext: LibraryNavContext | null
+  selectedClientId: string | null
   activeProjectId: string | null
   activeStage: ProjectStage
   strategySubView: StrategySubView
@@ -88,6 +113,9 @@ interface WorkspaceStore {
   bootstrap: () => Promise<void>
   refreshDetections: () => Promise<void>
   setNavSection: (section: NavSection) => void
+  openLibrary: (context?: LibraryNavContext) => void
+  consumeLibraryNavContext: () => LibraryNavContext | null
+  openClient: (clientId: string | null) => void
   selectProject: (projectId: string, stage?: ProjectStage) => void
   setActiveStage: (stage: ProjectStage) => void
   setStrategySubView: (view: StrategySubView) => void
@@ -117,17 +145,82 @@ interface WorkspaceStore {
   dismissToast: (id: string) => void
 }
 
+function applyLibraryItems(items: LibraryItem[]) {
+  if (items.length) useWorkspaceStore.setState((state) => ({
+    libraryItems: upsertLibraryItems(state.libraryItems, items.filter(({ id }) => !state.deletedLibraryIds.has(id)))
+  }))
+}
+
+async function applyLibraryItem(result: Promise<LibraryItem>): Promise<LibraryItem> {
+  const item = await result
+  applyLibraryItems([item])
+  return item
+}
+
+function dropLibraryLink(project: Project, itemId: string): Project {
+  if (!project.references.some((ref) => ref.libraryItemId === itemId)) return project
+  return {
+    ...project,
+    references: project.references.map((ref) => ref.libraryItemId === itemId ? { ...ref, libraryItemId: undefined } : ref)
+  }
+}
+
+function patchLibraryItem(item: LibraryItem): void {
+  useWorkspaceStore.setState((state) => {
+    if (state.deletedLibraryIds.has(item.id)) return state
+    const previous = state.libraryItems.find(({ id }) => id === item.id)
+    if (!previous || previous.updatedAt > item.updatedAt) return state
+    const removed = new Set(previous.linkedProjectIds.filter((id) => !item.linkedProjectIds.includes(id)))
+    return {
+      libraryItems: state.libraryItems.map((entry) => entry === previous ? item : entry),
+      projects: removed.size ? state.projects.map((project) => removed.has(project.id) ? dropLibraryLink(project, item.id) : project)
+        : state.projects
+    }
+  })
+}
+
+async function applyLibraryPatch(result: Promise<LibraryItem>): Promise<LibraryItem> {
+  const item = await result
+  patchLibraryItem(item)
+  return item
+}
+
+function applyProjectAndLibraryItem(project: Project, item: LibraryItem, createsItem = false) {
+  useWorkspaceStore.setState((state) => {
+    if (state.deletedLibraryIds.has(item.id)) return state
+    if (!createsItem && !state.libraryItems.some(({ id }) => id === item.id)) return state
+    return {
+      projects: state.projects.map((entry) => entry.id === project.id ? project : entry),
+      libraryItems: upsertLibraryItems(state.libraryItems, [item])
+    }
+  })
+}
+
+const projectWriteResults = new WeakMap<Project, { project?: Project }>()
+
+function resolveProjectWrite(project: Project | undefined): Project | undefined {
+  while (project) {
+    const outcome = projectWriteResults.get(project)
+    if (!outcome) return project
+    project = outcome.project
+  }
+}
+
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   initialized: false,
   platform: 'darwin',
   dataDir: '',
   clients: [],
   projects: [],
+  libraryItems: [],
+  deletedLibraryIds: new Set(),
   settings: null,
   recentRuns: [],
   detections: [],
 
   navSection: 'project-workspace',
+  libraryNavContext: null,
+  selectedClientId: null,
   activeProjectId: null,
   activeStage: 'strategy',
   strategySubView: 'directions',
@@ -162,6 +255,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       dataDir: snapshot.dataDir,
       clients: snapshot.clients,
       projects: snapshot.projects,
+      libraryItems: snapshot.libraryItems,
       settings: snapshot.settings,
       recentRuns: snapshot.recentRuns,
       detections,
@@ -179,6 +273,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   setNavSection: (navSection) => set({ navSection }),
+  openLibrary: (context) => set({ navSection: 'library', libraryNavContext: context ?? null }),
+  consumeLibraryNavContext: () => {
+    const context = get().libraryNavContext
+    if (context) set({ libraryNavContext: null })
+    return context
+  },
+
+  openClient: (selectedClientId) => set({ navSection: 'clients', selectedClientId }),
 
   selectProject: (projectId, stage) => {
     const proj = get().projects.find((p) => p.id === projectId)
@@ -197,7 +299,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ activeStage })
     const proj = projects.find((p) => p.id === activeProjectId)
     if (proj && proj.stage !== activeStage) {
-      void get().updateProject({ ...proj, stage: activeStage })
+      void get().updateProject({ ...proj, stage: activeStage }).catch((error) => {
+        const current = get().projects.find(({ id }) => id === proj.id)
+        if (get().activeProjectId === proj.id && get().activeStage === activeStage && current) set({ activeStage: current.stage })
+        get().notify(error instanceof Error ? error.message : '无法保存项目阶段', 'error')
+      })
     }
   },
 
@@ -229,7 +335,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   deleteClient: async (clientId) => {
     await window.aeStudio.deleteClient(clientId)
-    set((s) => ({ clients: s.clients.filter((c) => c.id !== clientId) }))
+    set((state) => ({
+      clients: state.clients.filter((client) => client.id !== clientId),
+      projects: state.projects.map((project) => project.clientId === clientId ? { ...project, clientId: '' } : project),
+      libraryItems: state.libraryItems.map((item) => item.linkedClientIds.includes(clientId)
+        ? { ...item, linkedClientIds: item.linkedClientIds.filter((id) => id !== clientId) }
+        : item)
+    }))
     get().notify('客户档案已删除', 'info')
   },
 
@@ -247,14 +359,35 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   updateProject: async (project) => {
-    // Optimistic update for responsive editing
+    const previous = get().projects.find(({ id }) => id === project.id)
+    const pending = { ...project }
     set((s) => ({
-      projects: s.projects.map((p) => (p.id === project.id ? project : p))
+      projects: s.projects.map((p) => p.id === project.id ? pending : p)
     }))
-    const saved = await window.aeStudio.updateProject(project)
-    set((s) => ({
-      projects: s.projects.map((p) => (p.id === saved.id ? saved : p))
-    }))
+    try {
+      const saved = await window.aeStudio.updateProject(pending)
+      projectWriteResults.set(pending, { project: saved })
+      const links = new Set(saved.references.map((ref) => ref.libraryItemId))
+      const removed = new Set(previous?.references.flatMap(({ libraryItemId }) =>
+        libraryItemId && !links.has(libraryItemId) ? [libraryItemId] : []))
+      set((s) => {
+        const displayed = s.projects.find(({ id }) => id === saved.id)
+        if (!displayed) return s
+        const current = displayed === pending ? saved : displayed
+        const currentLinks = new Set(current.references.map((ref) => ref.libraryItemId))
+        return {
+          projects: s.projects.map((p) => p === pending ? saved : p),
+          libraryItems: s.libraryItems.map((item) => removed.has(item.id) && !currentLinks.has(item.id)
+            ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== saved.id) }
+            : item)
+        }
+      })
+    } catch (error) {
+      projectWriteResults.set(pending, { project: previous })
+      const rollback = resolveProjectWrite(previous)
+      if (rollback) set((s) => ({ projects: s.projects.map((p) => p === pending ? rollback : p) }))
+      throw error
+    }
   },
 
   replaceProjectState: (project) => {
@@ -270,11 +403,80 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const nextActive = s.activeProjectId === projectId ? remaining[0]?.id ?? null : s.activeProjectId
       return {
         projects: remaining,
+        libraryItems: s.libraryItems.map((item) => item.linkedProjectIds.includes(projectId)
+          ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== projectId) }
+          : item),
         activeProjectId: nextActive,
         navSection: nextActive ? s.navSection : 'projects'
       }
     })
     get().notify('项目已删除', 'info')
+  },
+
+  saveLibraryItem: (input) => input.id
+    ? applyLibraryPatch(window.aeStudio.saveLibraryItem(input))
+    : applyLibraryItem(window.aeStudio.saveLibraryItem(input)),
+
+  deleteLibraryItem: async (itemId) => {
+    const result = await window.aeStudio.deleteLibraryItem(itemId)
+    if (result.ok) {
+      set((state) => ({
+        deletedLibraryIds: new Set([...state.deletedLibraryIds, itemId]),
+        libraryItems: state.libraryItems.filter((item) => item.id !== itemId),
+        projects: state.projects.map((project) => dropLibraryLink(project, itemId))
+      }))
+    }
+    return result
+  },
+
+  addLibraryThought: (itemId, content) => applyLibraryPatch(window.aeStudio.addLibraryThought(itemId, content)),
+  updateLibraryThought: (itemId, thoughtId, content) =>
+    applyLibraryPatch(window.aeStudio.updateLibraryThought(itemId, thoughtId, content)),
+  deleteLibraryThought: (itemId, thoughtId) => applyLibraryPatch(window.aeStudio.deleteLibraryThought(itemId, thoughtId)),
+  previewLibraryUrl: (url) => window.aeStudio.previewLibraryUrl(url),
+
+  createLibraryItemFromUrl: async (input) => {
+    const result = await window.aeStudio.createLibraryItemFromUrl(input)
+    applyLibraryItems([result.item])
+    return result
+  },
+  refetchLibraryItemUrl: async (itemId, overwriteText) => {
+    const result = await window.aeStudio.refetchLibraryItemUrl(itemId, overwriteText)
+    patchLibraryItem(result.item)
+    return result
+  },
+
+  importLibraryFilesDialog: async (defaults) => {
+    const result = await window.aeStudio.importLibraryFilesDialog(defaults)
+    applyLibraryItems(result.imported)
+    return result
+  },
+  importLibraryFilePaths: async (paths, defaults) => {
+    const result = await window.aeStudio.importLibraryFilePaths(paths, defaults)
+    applyLibraryItems(result.imported)
+    return result
+  },
+  importLibraryClipboardImage: (input) => applyLibraryItem(window.aeStudio.importLibraryClipboardImage(input)),
+
+  setLibraryItemCoverDialog: async (itemId) => {
+    const result = await window.aeStudio.setLibraryItemCoverDialog(itemId)
+    if (!result.canceled) patchLibraryItem(result.item)
+    return result
+  },
+  setLibraryItemCoverBytes: (input) => applyLibraryPatch(window.aeStudio.setLibraryItemCoverBytes(input)),
+  openLibraryItemFile: (itemId, target) => window.aeStudio.openLibraryItemFile(itemId, target),
+  revealLibraryItemFile: (itemId, target) => window.aeStudio.revealLibraryItemFile(itemId, target),
+  openLibraryFolder: () => window.aeStudio.openLibraryFolder(),
+
+  promoteReferenceToLibrary: async (input) => {
+    const result = await window.aeStudio.promoteReferenceToLibrary(input)
+    applyProjectAndLibraryItem(result.project, result.item, true)
+    return result
+  },
+  addLibraryItemToProject: async (input) => {
+    const result = await window.aeStudio.addLibraryItemToProject(input)
+    applyProjectAndLibraryItem(result.project, result.item)
+    return result
   },
 
   updateSettings: async (settings) => {
@@ -312,13 +514,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         liveThinkingBuffer: '',
         projects: s.projects.map((p) => (p.id === project.id ? project : p)),
         recentRuns: [run, ...s.recentRuns.filter((r) => r.id !== run.id)].slice(0, 30),
-        activeStage:
-          input.capability === 'strategy_research'
-            ? 'strategy'
-            : input.capability === 'execution_plan'
-              ? 'execution'
-              : s.activeStage,
-        selectedSlideId: project.deckSlides[0]?.id ?? s.selectedSlideId
+        activeStage: s.activeProjectId === project.id &&
+          (input.capability === 'strategy_research' || input.capability === 'execution_plan')
+          ? project.stage : s.activeStage,
+        selectedSlideId: s.activeProjectId === project.id
+          ? project.deckSlides[0]?.id ?? s.selectedSlideId : s.selectedSlideId
       }))
       get().notify(run.summary || 'AI 任务执行完成', 'success')
     } catch (err) {

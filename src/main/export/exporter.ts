@@ -4,6 +4,24 @@ import ExcelJS from 'exceljs'
 import PptxGenJS from 'pptxgenjs'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
 import type { ClientProfile, Project } from '../../shared/types'
+import { sniffRasterImage } from '../research/safeFetch'
+import { readLibraryImageFile } from '../storage/libraryFiles'
+
+function tryAddReferenceImage(
+  slide: ReturnType<PptxGenJS['addSlide']>,
+  filePath: string,
+  placement: Omit<Parameters<ReturnType<PptxGenJS['addSlide']>['addImage']>[0], 'path' | 'data'>
+): boolean {
+  try {
+    const buffer = readLibraryImageFile(filePath, true)
+    const raster = sniffRasterImage(buffer)
+    if (!raster) return false
+    slide.addImage({ ...placement, data: `data:${raster.mimeType};base64,${buffer.toString('base64')}` })
+    return true
+  } catch {
+    return false
+  }
+}
 
 function computeMilestoneDate(targetDate: string, daysBefore: number): string {
   if (!targetDate) return '待定开展日'
@@ -19,7 +37,8 @@ function computeMilestoneDate(targetDate: string, daysBefore: number): string {
 export async function generatePptxFile(
   project: Project,
   client: ClientProfile | undefined,
-  targetPath: string
+  targetPath: string,
+  resolveImage: (fileName: string) => string | null
 ): Promise<void> {
   const pptx = new PptxGenJS()
   pptx.layout = 'LAYOUT_WIDE'
@@ -66,22 +85,18 @@ export async function generatePptxFile(
       slide.background = { color: isCover ? C_DARK : C_BG }
 
       const linkedImages = slideData.referenceIds
-        .map((id) => refMap.get(id))
-        .filter((r): r is NonNullable<typeof r> => Boolean(r?.localImagePath && fs.existsSync(r.localImagePath)))
+        .flatMap((id) => {
+          const reference = refMap.get(id)
+          const filePath = reference?.localImagePath && resolveImage(path.basename(reference.localImagePath))
+          return filePath ? [{ title: reference.title, filePath }] : []
+        })
 
       if (isCover) {
-        if (linkedImages[0]?.localImagePath) {
-          slide.addImage({
-            path: linkedImages[0].localImagePath,
-            x: 8.2,
-            y: 0.7,
-            w: 4.5,
-            h: 6.0,
-            sizing: { type: 'cover', w: 4.5, h: 6.0 }
-          })
-        }
-
-        const textWidth = linkedImages[0] ? 7.0 : 11.2
+        const hasImage = linkedImages.some((image) => tryAddReferenceImage(slide, image.filePath, {
+          x: 8.2, y: 0.7, w: 4.5, h: 6.0,
+          sizing: { type: 'cover', w: 4.5, h: 6.0 }
+        }))
+        const textWidth = hasImage ? 7.0 : 11.2
         slide.addShape(pptx.ShapeType.rect, {
           x: 0.8,
           y: 1.4,
@@ -234,16 +249,12 @@ export async function generatePptxFile(
           line: { color: C_BORDER, width: 1 }
         })
 
-        if (linkedImages[0]?.localImagePath) {
-          slide.addImage({
-            path: linkedImages[0].localImagePath,
-            x: 8.54,
-            y: 2.96,
-            w: 3.9,
-            h: 2.25,
-            sizing: { type: 'cover', w: 3.9, h: 2.25 }
-          })
-          slide.addText(`参考图：${linkedImages[0].title}`, {
+        const linkedImage = linkedImages.find((image) => tryAddReferenceImage(slide, image.filePath, {
+          x: 8.54, y: 2.96, w: 3.9, h: 2.25,
+          sizing: { type: 'cover', w: 3.9, h: 2.25 }
+        }))
+        if (linkedImage) {
+          slide.addText(`参考图：${linkedImage.title}`, {
             x: 8.54,
             y: 5.28,
             w: 3.9,

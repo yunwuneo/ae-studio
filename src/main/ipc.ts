@@ -1,21 +1,34 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'fs'
 import path from 'path'
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { z } from 'zod'
 import { IPC_CHANNELS } from '../shared/ipc'
-import type {
-  AIProviderKind,
-  AISettings,
-  ClientProfile,
-  CreateProjectInput,
-  Project,
-  ReferenceCategory,
-  ReferenceItem,
-  RunAgentTaskInput,
-  WebReferenceCandidate
+import {
+  AddLibraryToProjectInputSchema,
+  CreateLibraryFromUrlInputSchema,
+  ImportClipboardImageInputSchema,
+  LibraryImportDefaultsSchema,
+  LibraryThoughtSchema,
+  PromoteReferenceInputSchema,
+  SaveLibraryItemInputSchema,
+  SetLibraryCoverBytesInputSchema,
+  type AIProviderKind,
+  type AISettings,
+  type ClientProfile,
+  type CreateProjectInput,
+  type Project,
+  type ReferenceCategory,
+  type ReferenceItem,
+  type RunAgentTaskInput,
+  type WebReferenceCandidate
 } from '../shared/types'
 import type { AIRuntimeService } from './ai/runtime'
 import { generateMarkdownOutline, generatePptxFile, generateXlsxFile } from './export/exporter'
-import { parseBriefDocument } from './parsers/briefParser'
+import { LIBRARY_DOCUMENT_MIME_TYPES, parseBriefDocument } from './parsers/briefParser'
+import { RASTER_MIME_TYPES } from './research/safeFetch'
+import { previewWebUrl } from './research/webClipper'
+import { readLibraryImageFile } from './storage/libraryFiles'
 import type { ResearchService } from './research/research'
 import type { LocalWorkspaceStore } from './storage/store'
 
@@ -37,7 +50,13 @@ async function importBriefFromSourcePath(
   const projectDir = store.getProjectWorkspaceDir(projectId)
   const destPath = path.join(projectDir, 'brief', fileName)
   if (path.resolve(srcPath) !== path.resolve(destPath)) {
-    fs.copyFileSync(srcPath, destPath)
+    const tempPath = path.join(projectDir, 'brief', `${randomUUID()}.tmp`)
+    try {
+      await fs.promises.copyFile(srcPath, tempPath, fs.constants.COPYFILE_EXCL)
+      await fs.promises.rename(tempPath, destPath)
+    } finally {
+      await fs.promises.rm(tempPath, { force: true })
+    }
   }
   const parsed = await parseBriefDocument(destPath)
   return {
@@ -49,12 +68,110 @@ async function importBriefFromSourcePath(
   }
 }
 
+function readClipboardImage(): Buffer {
+  const image = clipboard.readImage()
+  if (image.isEmpty()) throw new Error('剪贴板中没有图片')
+  return image.toPNG()
+}
+
+function registerLibraryHandlers(store: LocalWorkspaceStore, getMainWindow: () => BrowserWindow | null): void {
+  function handle<Args extends unknown[]>(
+    channel: string,
+    schema: z.ZodType<Args, z.ZodTypeDef, unknown>,
+    handler: (...args: Args) => unknown
+  ) {
+    ipcMain.handle(channel, (_event, ...args) => handler(...schema.parse(args)))
+  }
+
+  function openDialog(options: Electron.OpenDialogOptions) {
+    const win = getMainWindow()
+    return win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options)
+  }
+
+  const id = z.string().min(1)
+  const content = LibraryThoughtSchema.shape.content.trim().min(1)
+  const target = z.enum(['attachment', 'cover'])
+  const imageExtensions = [...RASTER_MIME_TYPES.keys()].map((ext) => ext.slice(1))
+  const documentExtensions = [...LIBRARY_DOCUMENT_MIME_TYPES.keys()].map((ext) => ext.slice(1))
+  const defaults = LibraryImportDefaultsSchema.optional()
+
+  handle(IPC_CHANNELS.LIBRARY_LIST, z.tuple([]), () => store.listLibraryItems())
+  handle(IPC_CHANNELS.LIBRARY_SAVE, z.tuple([SaveLibraryItemInputSchema]), (input) => store.saveLibraryItem(input))
+  handle(IPC_CHANNELS.LIBRARY_DELETE, z.tuple([id]), (itemId) => {
+    store.deleteLibraryItem(itemId)
+    return { ok: true }
+  })
+  handle(IPC_CHANNELS.LIBRARY_ADD_THOUGHT, z.tuple([id, content]), (itemId, text) =>
+    store.addLibraryThought(itemId, text))
+  handle(IPC_CHANNELS.LIBRARY_UPDATE_THOUGHT, z.tuple([id, id, content]), (itemId, thoughtId, text) =>
+    store.updateLibraryThought(itemId, thoughtId, text))
+  handle(IPC_CHANNELS.LIBRARY_DELETE_THOUGHT, z.tuple([id, id]), (itemId, thoughtId) =>
+    store.deleteLibraryThought(itemId, thoughtId))
+
+  handle(IPC_CHANNELS.LIBRARY_PREVIEW_URL, z.tuple([z.string().max(2048)]), previewWebUrl)
+  handle(IPC_CHANNELS.LIBRARY_CREATE_FROM_URL, z.tuple([CreateLibraryFromUrlInputSchema]), (input) =>
+    store.createLibraryItemFromUrl(input))
+  handle(IPC_CHANNELS.LIBRARY_REFETCH_URL, z.tuple([id, z.boolean().optional()]), (itemId, overwriteText) =>
+    store.refetchLibraryItemUrl(itemId, overwriteText))
+
+  handle(IPC_CHANNELS.LIBRARY_IMPORT_FILES_DIALOG, z.tuple([defaults]), async (input) => {
+    const result = await openDialog({
+      title: '导入资产',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '图片与文档', extensions: [...imageExtensions, ...documentExtensions] }]
+    })
+    if (result.canceled) return { canceled: true, imported: [], deduplicatedIds: [], failed: [] }
+    return store.importLibraryFilePaths(result.filePaths, input)
+  })
+  handle(IPC_CHANNELS.LIBRARY_IMPORT_FILE_PATHS, z.tuple([z.array(z.string().min(1)).max(50), defaults]), (paths, input) =>
+    store.importLibraryFilePaths(paths, input))
+  handle(IPC_CHANNELS.LIBRARY_IMPORT_CLIPBOARD_IMAGE, z.tuple([ImportClipboardImageInputSchema]), (input) => {
+    const buffer = input.mode === 'native' ? readClipboardImage() : Buffer.from(input.bytes)
+    return store.importLibraryClipboardImage(buffer, input.title, input.defaults)
+  })
+  handle(IPC_CHANNELS.LIBRARY_SET_COVER_DIALOG, z.tuple([id]), async (itemId) => {
+    if (!store.getLibraryItem(itemId)) throw new Error('未找到资产库条目')
+    const result = await openDialog({
+      title: '选择资产封面',
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: imageExtensions }]
+    })
+    if (result.canceled || !result.filePaths[0]) return { canceled: true }
+    const item = store.setLibraryItemCoverBuffer(itemId, readLibraryImageFile(result.filePaths[0]))
+    return { canceled: false, item }
+  })
+  handle(IPC_CHANNELS.LIBRARY_SET_COVER_BYTES, z.tuple([SetLibraryCoverBytesInputSchema]), (input) => {
+    const buffer = input.mode === 'native' ? readClipboardImage() : Buffer.from(input.bytes)
+    return store.setLibraryItemCoverBuffer(input.itemId, buffer)
+  })
+
+  handle(IPC_CHANNELS.LIBRARY_OPEN_FILE, z.tuple([id, target]), async (itemId, fileTarget) => {
+    const filePath = store.resolveLibraryItemTargetFile(itemId, fileTarget)
+    return { ok: filePath ? (await shell.openPath(filePath)) === '' : false }
+  })
+  handle(IPC_CHANNELS.LIBRARY_REVEAL_FILE, z.tuple([id, target]), (itemId, fileTarget) => {
+    const filePath = store.resolveLibraryItemTargetFile(itemId, fileTarget)
+    if (!filePath) return { ok: false }
+    shell.showItemInFolder(filePath)
+    return { ok: true }
+  })
+  handle(IPC_CHANNELS.LIBRARY_OPEN_FOLDER, z.tuple([]), async () =>
+    ({ ok: (await shell.openPath(store.getLibraryFolderPath())) === '' }))
+
+  handle(IPC_CHANNELS.LIBRARY_PROMOTE_FROM_PROJECT, z.tuple([PromoteReferenceInputSchema]), (input) =>
+    store.promoteReferenceToLibrary(input))
+  handle(IPC_CHANNELS.LIBRARY_ADD_TO_PROJECT, z.tuple([AddLibraryToProjectInputSchema]), (input) =>
+    store.addLibraryItemToProject(input))
+}
+
 export function registerIpcHandlers(
   store: LocalWorkspaceStore,
   aiRuntime: AIRuntimeService,
   research: ResearchService,
   getMainWindow: () => BrowserWindow | null
 ): void {
+  registerLibraryHandlers(store, getMainWindow)
+
   ipcMain.handle(IPC_CHANNELS.APP_GET_PLATFORM, () => process.platform)
 
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_GET_STATE, () => store.getSnapshot())
@@ -82,9 +199,9 @@ export function registerIpcHandlers(
   })
 
   ipcMain.handle(IPC_CHANNELS.PROJECT_OPEN_FOLDER, async (_evt, projectId: string) => {
+    if (!store.getProject(z.string().min(1).parse(projectId))) return { ok: false }
     const dir = store.getProjectWorkspaceDir(projectId)
-    await shell.openPath(dir)
-    return { ok: true }
+    return { ok: (await shell.openPath(dir)) === '' }
   })
 
   ipcMain.handle(IPC_CHANNELS.PROJECT_IMPORT_BRIEF_FILE, async (_evt, projectId: string) => {
@@ -158,26 +275,25 @@ export function registerIpcHandlers(
       if (!project) throw new Error('未找到项目')
 
       const assetsDir = store.getProjectAssetsDir(project.id)
-      const cached = await research.downloadImageToAssets(
-        project.slug,
-        assetsDir,
-        input.candidate.thumbnailUrl || input.candidate.imageUrl
-      )
+      const remoteImageUrl = input.candidate.thumbnailUrl || input.candidate.imageUrl
+      const cached = await research.downloadImageToAssets(project.slug, assetsDir, remoteImageUrl)
 
+      const latest = store.getProject(input.projectId)
+      if (!latest) throw new Error('项目已被删除，无法保存参考')
       const item: ReferenceItem = {
-        id: `ref-${Date.now()}`,
+        id: `ref-${randomUUID()}`,
         type: 'visual_ref',
         title: input.candidate.title,
         sourceName: input.candidate.sourceName,
         sourceUrl: input.candidate.sourceUrl,
-        imageUrl: input.candidate.imageUrl,
+        imageUrl: cached?.imageUrl || '',
         localAssetUrl: cached?.localAssetUrl || '',
         localImagePath: cached?.localImagePath || '',
         category: input.category,
         highlights:
           input.highlights && input.highlights.length > 0
             ? input.highlights
-            : ['联网检索收入的空间/视觉氛围参考，已缓存本地可嵌入 PPT 提案'],
+            : [cached ? '联网检索收录的空间/视觉氛围参考，已缓存本地可嵌入 PPT 提案' : '联网检索收录的空间/视觉氛围参考'],
         tags: input.candidate.tags.length > 0 ? input.candidate.tags : ['网络参考图'],
         linkedZone: input.linkedZone || '',
         isStarred: true,
@@ -185,8 +301,8 @@ export function registerIpcHandlers(
       }
 
       const updated = store.updateProject({
-        ...project,
-        references: [item, ...project.references]
+        ...latest,
+        references: [item, ...latest.references]
       })
       return { item, project: updated }
     }
@@ -213,7 +329,7 @@ export function registerIpcHandlers(
     }
 
     try {
-      await generatePptxFile(project, client, save.filePath)
+      await generatePptxFile(project, client, save.filePath, (fileName) => store.resolveAssetFilePath(project.slug, fileName))
       shell.showItemInFolder(save.filePath)
       return { success: true, filePath: save.filePath }
     } catch (err) {
@@ -280,8 +396,8 @@ export function registerIpcHandlers(
   })
 
   ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_EXTERNAL, async (_evt, url: string) => {
-    if (url && /^https?:\/\//i.test(url)) {
-      await shell.openExternal(url)
-    }
+    const target = new URL(z.string().min(1).parse(url))
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return
+    await shell.openExternal(target.href)
   })
 }
