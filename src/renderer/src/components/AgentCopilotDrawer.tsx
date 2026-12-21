@@ -50,6 +50,8 @@ export const AgentCopilotDrawer: React.FC = () => {
   const {
     agentDrawerOpen,
     setAgentDrawerOpen,
+    copilotDraftPrompt,
+    clearCopilotDraftPrompt,
     projects,
     clients,
     activeProjectId,
@@ -67,6 +69,18 @@ export const AgentCopilotDrawer: React.FC = () => {
 
   const [promptInput, setPromptInput] = useState('')
   const feedEndRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    if (!agentDrawerOpen || !copilotDraftPrompt) return
+    setPromptInput(copilotDraftPrompt)
+    clearCopilotDraftPrompt()
+    requestAnimationFrame(() => {
+      inputRef.current?.focus()
+      const len = copilotDraftPrompt.length
+      inputRef.current?.setSelectionRange(len, len)
+    })
+  }, [agentDrawerOpen, copilotDraftPrompt, clearCopilotDraftPrompt])
 
   const project = projects.find((p) => p.id === activeProjectId) || null
   const client = project ? clients.find((c) => c.id === project.clientId) : null
@@ -385,6 +399,7 @@ export const AgentCopilotDrawer: React.FC = () => {
 
         <div className="flex items-end gap-2 rounded-xl border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-white/[0.04] px-2.5 py-2 focus-within:border-[#225d4e] dark:focus-within:border-emerald-500 transition-colors">
           <textarea
+            ref={inputRef}
             rows={2}
             value={promptInput}
             onChange={(e) => setPromptInput(e.target.value)}

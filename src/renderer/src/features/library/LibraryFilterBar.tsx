@@ -1,9 +1,8 @@
 import type { ClientProfile, LibraryCategory, LibraryItemKind, Project } from '@shared/types'
 import { ASSET_KINDS, CATEGORY_LABELS, CHIP_ACTIVE, CHIP_BASE, CHIP_IDLE, DIVIDER, INPUT_BASE } from './constants'
 
-const SCOPES = { all: '全部', library: '个人库', pending: '项目待沉淀' } as const
 export interface LibraryFilters {
-  scope: keyof typeof SCOPES
+  scope: 'all' | 'library' | 'pending'
   kind: LibraryItemKind | 'all'
   category: LibraryCategory | 'all'
   clientId: string
@@ -29,20 +28,13 @@ export function LibraryFilterBar({ value, clients, projects, count, canReset, on
   const kinds = Object.entries(ASSET_KINDS) as [LibraryItemKind, (typeof ASSET_KINDS)[LibraryItemKind]][]
   const categories = Object.entries(CATEGORY_LABELS) as [LibraryCategory, string][]
   const chipClass = (active: boolean) => `${CHIP_BASE} py-1 transition-colors ${active ? CHIP_ACTIVE : `${CHIP_IDLE} hover:bg-black/[0.08] dark:hover:bg-white/[0.10]`}`
-  const compactInput = `${INPUT_BASE} px-2.5 py-1 text-[11px]`
+  const compactInput = `${INPUT_BASE} px-2.5 py-1 text-[11.5px]`
 
   return (
-    <div className={`space-y-2.5 border-t px-4 py-2.5 ${DIVIDER}`}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="inline-flex rounded-lg bg-black/[0.045] p-0.5 dark:bg-white/[0.07]" role="group" aria-label="来源范围">
-          {(Object.entries(SCOPES) as [LibraryFilters['scope'], string][]).map(([scope, label]) => (
-            <button
-              type="button" key={scope} aria-pressed={value.scope === scope} onClick={() => onChange({ scope })}
-              className={`rounded-md px-2 py-1 text-[11px] whitespace-nowrap ${value.scope === scope ? 'bg-white font-medium text-[#225d4e] shadow-xs dark:bg-[#26272D] dark:text-emerald-300' : 'text-zinc-500 dark:text-zinc-400'}`}
-            >{label}</button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-1" role="group" aria-label="资产形态">
+    <div className={`space-y-2.5 border-t bg-zinc-50/75 px-5 py-3 dark:bg-[#141518]/75 ${DIVIDER}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="资产形态">
+          <span className="text-[11px] text-zinc-400 mr-1">形态</span>
           <button type="button" className={chipClass(value.kind === 'all')} aria-pressed={value.kind === 'all'} onClick={() => onChange({ kind: 'all' })}>全部</button>
           {kinds.map(([kind, { label, icon: Icon }]) => (
             <button type="button" key={kind} className={chipClass(value.kind === kind)} aria-pressed={value.kind === kind} onClick={() => onChange({ kind })}>
@@ -50,7 +42,8 @@ export function LibraryFilterBar({ value, clients, projects, count, canReset, on
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-1.5">
+
+        <div className="flex flex-wrap items-center gap-1.5">
           <select className={`${compactInput} max-w-36`} aria-label="关联客户" value={value.clientId} onChange={(event) => onChange({ clientId: event.target.value })}>
             <option value="">全部客户</option>
             {clients.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -66,14 +59,24 @@ export function LibraryFilterBar({ value, clients, projects, count, canReset, on
           </select>
         </div>
       </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1" role="group" aria-label="业务分类">
-          <button type="button" className={chipClass(value.category === 'all')} aria-pressed={value.category === 'all'} onClick={() => onChange({ category: 'all' })}>全部分类</button>
-          {categories.map(([category, label]) => <button type="button" key={category} className={chipClass(value.category === category)} aria-pressed={value.category === category} onClick={() => onChange({ category })}>{label}</button>)}
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="业务分类">
+          <span className="text-[11px] text-zinc-400 mr-1">分类</span>
+          <button type="button" className={chipClass(value.category === 'all')} aria-pressed={value.category === 'all'} onClick={() => onChange({ category: 'all' })}>全部</button>
+          {categories.map(([category, label]) => (
+            <button type="button" key={category} className={chipClass(value.category === category)} aria-pressed={value.category === category} onClick={() => onChange({ category })}>
+              {label}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-          <span aria-live="polite">{count} 条结果</span>
-          {canReset && <button type="button" className="font-medium text-[#225d4e] hover:underline dark:text-emerald-300" onClick={onReset}>重置</button>}
+        <div className="flex items-center gap-2.5 text-[11.5px] text-zinc-500 dark:text-zinc-400">
+          <span aria-live="polite">共 {count} 条</span>
+          {canReset && (
+            <button type="button" className="font-medium text-[#225d4e] hover:underline dark:text-emerald-300" onClick={onReset}>
+              重置筛选
+            </button>
+          )}
         </div>
       </div>
     </div>

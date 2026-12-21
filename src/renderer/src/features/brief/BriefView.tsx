@@ -2,17 +2,19 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowDown,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   FileText,
   FileUp,
+  HelpCircle,
   Lightbulb,
   ListChecks,
   Loader2,
   Lock,
+  Plus,
+  RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -31,8 +33,8 @@ interface BriefViewProps {
   project: Project
 }
 
+type BriefTab = 'alignment' | 'decoded' | 'source'
 type DecodedFilter = 'all' | 'goals' | 'rules' | 'insights'
-type ActiveTopTray = null | 'meta' | 'source' | 'risks'
 
 function isAutoAttachmentPlaceholder(rawText: string): boolean {
   const trimmed = rawText.trim()
@@ -54,7 +56,10 @@ function renderFormattedBullet(text: string): React.ReactNode {
         {head}
         {sep}
       </span>
-      <span>{sep === ':' ? ' ' : ''}{rest}</span>
+      <span>
+        {sep === ':' ? ' ' : ''}
+        {rest}
+      </span>
     </>
   )
 }
@@ -73,9 +78,10 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
 
   const [rawDraft, setRawDraft] = useState(project.brief.rawText)
   const [privateDraft, setPrivateDraft] = useState(project.brief.privateNotes)
-  const [activeTray, setActiveTray] = useState<ActiveTopTray>(null)
+  const [activeTab, setActiveTab] = useState<BriefTab>('alignment')
+  const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null)
+  const [showMetaEditor, setShowMetaEditor] = useState(false)
   const [decodedFilter, setDecodedFilter] = useState<DecodedFilter>('all')
-  const [decodedCollapsed, setDecodedCollapsed] = useState(false)
   const [showPrivateNotes, setShowPrivateNotes] = useState(
     Boolean(project.brief.privateNotes.trim())
   )
@@ -83,7 +89,6 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
   const [isDraggingFile, setIsDraggingFile] = useState(false)
 
   const dragCounterRef = useRef(0)
-  const alignmentRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setRawDraft(project.brief.rawText)
@@ -91,9 +96,9 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
   }, [project.id, project.brief.rawText, project.brief.privateNotes])
 
   useEffect(() => {
-    setActiveTray(null)
+    setActiveTab('alignment')
+    setShowMetaEditor(false)
     setDecodedFilter('all')
-    setDecodedCollapsed(false)
     setShowPrivateNotes(Boolean(project.brief.privateNotes.trim()))
   }, [project.id])
 
@@ -102,7 +107,8 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
   const questions = project.brief.alignmentQuestions
   const answeredCount = questions.filter((q) => q.status === 'answered').length
   const askClientCount = questions.filter((q) => q.status === 'ask_client').length
-  const pendingCount = questions.length - answeredCount - askClientCount
+  const handledCount = answeredCount + askClientCount
+  const pendingCount = questions.length - handledCount
 
   const isThisProjectRunning = Boolean(
     isAgentRunning && (!activeRunMeta || activeRunMeta.projectId === project.id)
@@ -220,16 +226,16 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
 
   const handleDecode = async (): Promise<void> => {
     await commitBriefText()
-    setActiveTray(null)
+    setShowMetaEditor(false)
     await runAgentTask({ projectId: project.id, capability: 'brief_decode' })
   }
 
-  const handleAddCustomQuestion = (): string => {
+  const handleAddCustomQuestion = (prefillQuestion?: string): string => {
     const id = `aq-custom-${Date.now()}`
     const fresh: AlignmentQuestion = {
       id,
-      category: 'AE 补充确认',
-      question: '需要与客户进一步明确的关键细节',
+      category: prefillQuestion ? '信息缺口跟进' : 'AE 补充确认',
+      question: prefillQuestion || '需要与客户进一步明确的关键细节',
       rationale: '前置确认可避免方案返工或后期增项',
       selectionMode: 'single',
       suggestedOptions: ['已口头确认', '待向客户确认'],
@@ -247,6 +253,13 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
       }
     })
     return id
+  }
+
+  const handleConvertGapToQuestion = (gapText: string): void => {
+    const newId = handleAddCustomQuestion(`请明确：${gapText}`)
+    setFocusQuestionId(newId)
+    setActiveTab('alignment')
+    notify('已将该缺口加入人机对齐清单', 'success')
   }
 
   const handleRemoveQuestion = (qId: string): void => {
@@ -299,15 +312,11 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
     }
   }
 
-  const toggleTray = (tray: Exclude<ActiveTopTray, null>): void => {
-    setActiveTray((cur) => (cur === tray ? null : tray))
-  }
-
   const hasCustomRawText = !isAutoAttachmentPlaceholder(rawDraft)
 
   return (
     <div
-      className="h-full flex flex-col overflow-hidden relative bg-[#F8F8F6] dark:bg-[#141518]"
+      className="h-full flex flex-col overflow-hidden relative bg-[#F7F7F5] dark:bg-[#141518]"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -332,15 +341,15 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
           <div className="max-w-2xl mx-auto space-y-5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-[18px] font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 className="text-[19px] font-semibold text-zinc-900 dark:text-zinc-100">
                   导入客户 Brief，开始智能拆解
                 </h2>
                 <button
                   type="button"
-                  onClick={() => toggleTray('meta')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#1E2026] text-[11.5px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]"
+                  onClick={() => setShowMetaEditor(!showMetaEditor)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#1E2026] text-[12px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]"
                 >
-                  <SlidersHorizontal className="w-3 h-3" />
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
                   基础参数
                 </button>
               </div>
@@ -357,8 +366,10 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
               </div>
             </div>
 
-            {activeTray === 'meta' && (
-              <MetadataEditor project={project} onChange={(next) => void updateProject(next)} />
+            {showMetaEditor && (
+              <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] p-4">
+                <MetadataEditor project={project} onChange={(next) => void updateProject(next)} />
+              </div>
             )}
 
             {/* File-First Dropzone */}
@@ -371,7 +382,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                   拖入 Brief 文件到此处，或点击上传
                 </div>
                 <p className="text-[11.5px] text-zinc-400 mt-1 mb-3.5">
-                  支持 PDF（含扫描件，本地 Agent 可直读原件）、Word、PPT、Excel、Markdown 与截图
+                  支持 PDF（含扫描件）、Word、PPT、Excel、Markdown 与截图
                 </p>
                 <button
                   type="button"
@@ -433,11 +444,11 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
             </div>
 
             {/* Collapsible AE Pre-check Tips */}
-            <div className="rounded-xl border border-amber-500/20 bg-amber-50/60 dark:bg-amber-950/20 px-3.5 py-2">
+            <div className="rounded-xl border border-amber-500/20 bg-amber-50/60 dark:bg-amber-950/20 px-3.5 py-2.5">
               <button
                 type="button"
                 onClick={() => setShowEmptyRisks(!showEmptyRisks)}
-                className="w-full flex items-center justify-between text-[11.5px] font-medium text-amber-800 dark:text-amber-300"
+                className="w-full flex items-center justify-between text-[12px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5" />
@@ -450,7 +461,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 )}
               </button>
               {showEmptyRisks && (
-                <ul className="mt-2 pt-2 border-t border-amber-500/15 text-[11.5px] text-amber-900/80 dark:text-amber-200/80 space-y-1 list-disc pl-4">
+                <ul className="mt-2 pt-2 border-t border-amber-500/15 text-[12px] text-amber-900/80 dark:text-amber-200/80 space-y-1 list-disc pl-4">
                   {preset.criticalRisks.map((r) => (
                     <li key={r}>{r}</li>
                   ))}
@@ -479,205 +490,17 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  AI 智能拆解 Brief & 生成人机对齐追问
+                  AI 智能拆解 Brief & 生成对齐追问
                 </>
               )}
             </button>
           </div>
         </div>
       ) : (
-        /* ==================== STATE B: DECODED (Full-Width Reading & Alignment) ==================== */
+        /* ==================== STATE B: DECODED (Task-First, Zero Double Toolbar) ==================== */
         <>
-          {/* Compact Top Source & Metadata Bar (replaces the huge 40% left column!) */}
-          <div className="shrink-0 bg-white dark:bg-[#17181C] border-b border-black/[0.07] dark:border-white/[0.08]">
-            <div className="px-6 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              {/* Left: Project Meta + Uploaded Brief Files */}
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => toggleTray('meta')}
-                  title="点击修改项目基础参数"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] border transition-colors ${
-                    activeTray === 'meta'
-                      ? 'border-[#225d4e] bg-[#225d4e]/[0.06] text-[#225d4e] dark:text-emerald-300'
-                      : 'border-black/[0.07] dark:border-white/[0.09] bg-zinc-50 dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-black/20'
-                  }`}
-                >
-                  <span className="font-medium text-zinc-800 dark:text-zinc-100">
-                    {project.city}
-                  </span>
-                  <span className="opacity-40">·</span>
-                  <span className="tabular-nums">{project.venueAreaSqm}㎡</span>
-                  <span className="opacity-40">·</span>
-                  <span className="tabular-nums">
-                    ¥{(project.budgetMin / 10000).toFixed(0)}-{(project.budgetMax / 10000).toFixed(0)}万
-                  </span>
-                  {project.targetDate && (
-                    <>
-                      <span className="opacity-40 hidden sm:inline">·</span>
-                      <span className="tabular-nums hidden sm:inline">{project.targetDate}</span>
-                    </>
-                  )}
-                  <SlidersHorizontal className="w-3 h-3 ml-0.5 opacity-60" />
-                </button>
-
-                <span className="h-4 w-px bg-black/[0.08] dark:bg-white/[0.1] hidden sm:inline-block" />
-
-                {/* Uploaded File Chips */}
-                {project.brief.attachments.map((att) => (
-                  <span
-                    key={att.id}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-zinc-100/90 dark:bg-white/[0.07] text-[11.5px] text-zinc-700 dark:text-zinc-200 max-w-[230px]"
-                    title={att.name}
-                  >
-                    <span className="px-1 py-px rounded bg-[#225d4e]/15 text-[#225d4e] dark:text-emerald-300 text-[9.5px] font-mono font-semibold uppercase shrink-0">
-                      {att.ext || 'DOC'}
-                    </span>
-                    <span className="truncate">{att.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveAttachment(att.id, att.name)}
-                      className="text-zinc-400 hover:text-rose-500 shrink-0"
-                      title="移除附件"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => void handleImportFile()}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
-                  title="导入或拖入新 Brief 文件"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  导入文件
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => toggleTray('source')}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] transition-colors whitespace-nowrap ${
-                    activeTray === 'source'
-                      ? 'bg-[#225d4e]/10 text-[#225d4e] dark:text-emerald-300 font-medium'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] hover:text-zinc-800 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>{hasCustomRawText ? '原始文本' : '查看/补充原文'}</span>
-                </button>
-              </div>
-
-              {/* Right: Domain Risks + Re-decode */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => toggleTray('risks')}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] transition-colors whitespace-nowrap ${
-                    activeTray === 'risks'
-                      ? 'bg-amber-500/18 text-amber-800 dark:text-amber-200 font-medium'
-                      : 'text-amber-700/85 dark:text-amber-300/85 hover:bg-amber-500/10'
-                  }`}
-                >
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  排雷提醒
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isAgentRunning || !canDecode}
-                  onClick={() => void handleDecode()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#202228] hover:border-[#225d4e] hover:text-[#225d4e] dark:hover:text-emerald-300 disabled:opacity-45 text-[11.5px] font-medium text-zinc-700 dark:text-zinc-200 transition-colors whitespace-nowrap"
-                >
-                  {isThisProjectRunning ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  重新拆解
-                </button>
-              </div>
-            </div>
-
-            {/* Collapsible Top Trays */}
-            {activeTray === 'meta' && (
-              <div className="px-6 py-3 border-t border-black/[0.06] dark:border-white/[0.07] bg-zinc-50/80 dark:bg-[#141518]">
-                <div className="max-w-[1160px] mx-auto">
-                  <MetadataEditor project={project} onChange={(next) => void updateProject(next)} />
-                </div>
-              </div>
-            )}
-
-            {activeTray === 'source' && (
-              <div className="px-6 py-3.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-zinc-50/80 dark:bg-[#141518]">
-                <div className="max-w-[1160px] mx-auto space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[12px] font-semibold text-zinc-700 dark:text-zinc-200">
-                      原始 Brief 文本与补充说明（支持直接将文件拖入窗口）
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTray(null)}
-                      className="text-[11.5px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                    >
-                      收起
-                    </button>
-                  </div>
-                  <textarea
-                    rows={6}
-                    value={rawDraft}
-                    onChange={(e) => setRawDraft(e.target.value)}
-                    onBlur={() => void commitBriefText()}
-                    placeholder="粘贴微信记录、邮件需求或客户补充口径…"
-                    className="w-full rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#1C1D22] p-3 text-[12.5px] text-zinc-800 dark:text-zinc-100 leading-relaxed outline-none focus:border-[#225d4e] resize-y selectable"
-                  />
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-zinc-400">
-                      修改后失焦自动保存；如需同步更新拆解结果，请点击右侧「保存并重新拆解」。
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isAgentRunning || !canDecode}
-                      onClick={() => void handleDecode()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[11.5px] font-medium"
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      保存并重新拆解
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeTray === 'risks' && (
-              <div className="px-6 py-3 border-t border-amber-500/20 bg-amber-50/70 dark:bg-amber-950/25">
-                <div className="max-w-[1160px] mx-auto flex items-start justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="text-[11.5px] font-semibold text-amber-900 dark:text-amber-300">
-                      {preset.shortLabel} · AE 前置排雷提醒
-                    </div>
-                    <ul className="text-[12px] text-amber-900/85 dark:text-amber-200/85 space-y-0.5 list-disc pl-4">
-                      {preset.criticalRisks.map((r) => (
-                        <li key={r}>{r}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTray(null)}
-                    className="p-1 text-amber-700/60 hover:text-amber-900 dark:text-amber-300"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Spacious Full-Width Scrollable Main Canvas */}
           <div className="flex-1 overflow-y-auto px-6 py-5 selectable">
-            <div className="max-w-[1160px] mx-auto space-y-6">
+            <div className="max-w-[1060px] mx-auto space-y-5">
               {isThisProjectRunning && (
                 <LiveStatusBanner
                   text={latestLiveStatus?.text || 'Agent 正在处理中…'}
@@ -685,126 +508,271 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 />
               )}
 
-              {/* 1. Core Proposition Hero Callout */}
-              <div className="rounded-2xl border border-[#225d4e]/20 border-l-[3.5px] border-l-[#225d4e] bg-white dark:bg-[#1A1C21] shadow-[0_1px_4px_rgba(0,0,0,0.025)] px-5 py-4 space-y-3">
+              {/* 1. Unified Brief Hero Summary Card (replaces cramped top bar + duplicate banners) */}
+              <div className="rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] shadow-[0_1px_6px_rgba(0,0,0,0.025)] px-5 py-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#225d4e] dark:text-emerald-300">
-                    Brief 一句话核心命题
-                  </span>
-                  {questions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#225d4e] dark:text-emerald-300">
+                      核心命题
+                    </span>
+                    <span className="h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.1]" />
                     <button
                       type="button"
-                      onClick={() =>
-                        alignmentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                      }
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
-                        pendingCount > 0
-                          ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
-                          : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                      onClick={() => setShowMetaEditor((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11.5px] border transition-colors ${
+                        showMetaEditor
+                          ? 'border-[#225d4e] bg-[#225d4e]/8 text-[#225d4e] dark:text-emerald-300 font-medium'
+                          : 'border-black/[0.07] dark:border-white/[0.09] bg-zinc-50 dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50'
                       }`}
                     >
-                      {pendingCount > 0 ? `待对齐 ${pendingCount} 项` : '对齐已完成'}
-                      <ArrowDown className="w-3 h-3" />
+                      <span>{project.city}</span>
+                      <span className="opacity-40">·</span>
+                      <span className="tabular-nums">{project.venueAreaSqm}㎡</span>
+                      <span className="opacity-40">·</span>
+                      <span className="tabular-nums">
+                        ¥{(project.budgetMin / 10000).toFixed(0)}-{(project.budgetMax / 10000).toFixed(0)}万
+                      </span>
+                      {project.targetDate && (
+                        <>
+                          <span className="opacity-40 hidden sm:inline">·</span>
+                          <span className="tabular-nums hidden sm:inline">{project.targetDate}</span>
+                        </>
+                      )}
+                      <SlidersHorizontal className="w-3 h-3 ml-0.5 opacity-60" />
                     </button>
-                  )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleImportFile()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#202228] hover:border-[#225d4e]/50 text-[12px] text-zinc-600 dark:text-zinc-300 transition-colors"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      导入文件
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAgentRunning || !canDecode}
+                      onClick={() => void handleDecode()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#202228] hover:border-[#225d4e]/50 disabled:opacity-45 text-[12px] text-zinc-600 dark:text-zinc-300 transition-colors"
+                    >
+                      {isThisProjectRunning ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      重新拆解
+                    </button>
+                  </div>
                 </div>
 
-                <p className="text-[14.5px] font-medium text-zinc-900 dark:text-zinc-50 leading-[1.75]">
+                <p className="text-[15px] font-medium text-zinc-900 dark:text-zinc-50 leading-[1.7]">
                   {decoded.summary}
                 </p>
 
-                {(decoded.audienceProfile || decoded.coreSellingPoints.length > 0) && (
-                  <div className="pt-2.5 border-t border-black/[0.06] dark:border-white/[0.07] grid grid-cols-1 md:grid-cols-12 gap-3 text-[12px]">
-                    {decoded.audienceProfile && (
-                      <div className="md:col-span-6 flex items-start gap-2 text-zinc-600 dark:text-zinc-300">
-                        <Users className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#225d4e] dark:text-emerald-400" />
-                        <span className="leading-relaxed">
-                          <strong className="font-medium text-zinc-800 dark:text-zinc-100 mr-1">
-                            核心受众：
-                          </strong>
-                          {decoded.audienceProfile}
-                        </span>
-                      </div>
-                    )}
-                    {decoded.coreSellingPoints.length > 0 && (
-                      <div
-                        className={`${
-                          decoded.audienceProfile ? 'md:col-span-6' : 'md:col-span-12'
-                        } flex flex-wrap items-center gap-1.5`}
-                      >
-                        <span className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mr-0.5">
-                          核心卖点:
-                        </span>
-                        {decoded.coreSellingPoints.map((sp, i) => (
-                          <span
-                            key={i}
-                            className="px-2 py-0.5 rounded-md bg-[#225d4e]/[0.07] dark:bg-emerald-500/12 text-[#225d4e] dark:text-emerald-300 text-[11.5px]"
-                          >
-                            {sp}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                {showMetaEditor && (
+                  <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.07]">
+                    <MetadataEditor
+                      project={project}
+                      onChange={(next) => void updateProject(next)}
+                    />
                   </div>
                 )}
               </div>
 
-              {/* 2. Decoded Structured Dimensions (Wide 2-col cards with group tabs) */}
-              <section className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* 2. Clear Task-First Tab Switcher (Puts Interactive Alignment Immediately Above The Fold!) */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.04] dark:border-white/[0.05]">
                   <button
                     type="button"
-                    onClick={() => setDecodedCollapsed(!decodedCollapsed)}
-                    className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900 dark:text-zinc-100 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors"
+                    onClick={() => setActiveTab('alignment')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12.5px] transition-all ${
+                      activeTab === 'alignment'
+                        ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-semibold shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
                   >
-                    <Target className="w-4 h-4 text-[#225d4e] dark:text-emerald-400" />
-                    <span>结构化拆解维度</span>
-                    {decodedCollapsed ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                    ) : (
-                      <ChevronUp className="w-3.5 h-3.5 text-zinc-400" />
+                    <HelpCircle className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400" />
+                    <span>人机对齐</span>
+                    <span
+                      className={`px-1.5 py-px rounded-full text-[10.5px] font-mono tabular-nums ${
+                        pendingCount > 0
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {handledCount}/{questions.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('decoded')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12.5px] transition-all ${
+                      activeTab === 'decoded'
+                        ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-semibold shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    <Target className="w-3.5 h-3.5" />
+                    <span>拆解要点</span>
+                    {decoded.missingGaps.length > 0 && (
+                      <span className="px-1.5 py-px rounded-full text-[10.5px] bg-rose-500/12 text-rose-600 dark:text-rose-300 font-mono tabular-nums">
+                        {decoded.missingGaps.length} 缺口
+                      </span>
                     )}
                   </button>
 
-                  {!decodedCollapsed && (
-                    <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.04] dark:border-white/[0.06] text-[11.5px]">
-                      {(
-                        [
-                          { key: 'all', label: '全部' },
-                          { key: 'goals', label: '目标与 KPI' },
-                          { key: 'rules', label: '必选与红线' },
-                          { key: 'insights', label: '洞察与缺口' }
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => setDecodedFilter(tab.key)}
-                          className={`px-2.5 py-0.5 rounded-md transition-all whitespace-nowrap ${
-                            decodedFilter === tab.key
-                              ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-medium shadow-xs'
-                              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('source')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12.5px] transition-all ${
+                      activeTab === 'source'
+                        ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-semibold shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>原文与排雷</span>
+                    {project.brief.attachments.length > 0 && (
+                      <span className="text-[11px] font-mono opacity-65">
+                        {project.brief.attachments.length}
+                      </span>
+                    )}
+                  </button>
                 </div>
 
-                {!decodedCollapsed && (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                {activeTab === 'decoded' && (
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.07] text-[11.5px]">
+                    {(
+                      [
+                        { key: 'all', label: '全部维度' },
+                        { key: 'goals', label: '目标与 KPI' },
+                        { key: 'rules', label: '必选与红线' },
+                        { key: 'insights', label: '洞察与缺口' }
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setDecodedFilter(tab.key)}
+                        className={`px-2.5 py-1 rounded-md transition-all whitespace-nowrap ${
+                          decodedFilter === tab.key
+                            ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-medium shadow-xs'
+                            : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Active Tab Content */}
+              {activeTab === 'alignment' && (
+                <div className="space-y-4">
+                  <AlignmentCardDeck
+                    questions={questions}
+                    focusQuestionId={focusQuestionId}
+                    onConsumeFocusQuestion={() => setFocusQuestionId(null)}
+                    onUpdateQuestion={updateQuestion}
+                    onAddQuestion={() => handleAddCustomQuestion()}
+                    onRemoveQuestion={handleRemoveQuestion}
+                  />
+
+                  {/* Compact Collapsible AE Private Notes */}
+                  <div className="rounded-xl border border-black/[0.07] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowPrivateNotes(!showPrivateNotes)}
+                      className="w-full flex items-center justify-between gap-2 text-left"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-700 dark:text-zinc-200">
+                        <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                        AE 私下掌握的额外上下文
+                        <span className="text-[11px] font-normal text-zinc-400">
+                          （仅喂给策略 Agent，不对外展示）
+                        </span>
+                      </span>
+                      <span className="text-[11.5px] text-zinc-400 inline-flex items-center gap-1 shrink-0">
+                        {privateDraft.trim() && !showPrivateNotes && (
+                          <span className="text-[#225d4e] dark:text-emerald-400 font-medium">
+                            已填写
+                          </span>
+                        )}
+                        {showPrivateNotes ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                    </button>
+                    {showPrivateNotes && (
+                      <textarea
+                        rows={3}
+                        value={privateDraft}
+                        onChange={(e) => setPrivateDraft(e.target.value)}
+                        onBlur={() => void commitBriefText()}
+                        placeholder="例如：甲方老板偏爱的案例风格、真实可谈判的预算底线、不想撞车的竞品活动…"
+                        className="mt-2.5 w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-zinc-50/70 dark:bg-[#141518] focus:bg-white dark:focus:bg-[#141518] text-[12.5px] text-zinc-800 dark:text-zinc-100 outline-none focus:border-[#225d4e] leading-relaxed transition-colors"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'decoded' && (
+                <div className="space-y-4">
+                  {/* Audience & Core Selling Points Strip */}
+                  {(decoded.audienceProfile || decoded.coreSellingPoints.length > 0) && (
+                    <div className="rounded-xl border border-black/[0.07] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] p-4 grid grid-cols-1 md:grid-cols-12 gap-4 text-[12.5px]">
+                      {decoded.audienceProfile && (
+                        <div className="md:col-span-6 flex items-start gap-2 text-zinc-600 dark:text-zinc-300">
+                          <Users className="w-4 h-4 mt-0.5 shrink-0 text-[#225d4e] dark:text-emerald-400" />
+                          <span className="leading-relaxed">
+                            <strong className="font-semibold text-zinc-800 dark:text-zinc-100 mr-1">
+                              核心受众：
+                            </strong>
+                            {decoded.audienceProfile}
+                          </span>
+                        </div>
+                      )}
+                      {decoded.coreSellingPoints.length > 0 && (
+                        <div
+                          className={`${
+                            decoded.audienceProfile ? 'md:col-span-6' : 'md:col-span-12'
+                          } flex flex-wrap items-center gap-1.5`}
+                        >
+                          <span className="text-[12px] font-semibold text-zinc-700 dark:text-zinc-200 mr-1">
+                            核心卖点：
+                          </span>
+                          {decoded.coreSellingPoints.map((sp, i) => (
+                            <span
+                              key={i}
+                              className="px-2.5 py-0.5 rounded-md bg-[#225d4e]/[0.08] dark:bg-emerald-500/12 text-[#225d4e] dark:text-emerald-300 text-[12px]"
+                            >
+                              {sp}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Clean 2-col InfoCards */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {(decodedFilter === 'all' || decodedFilter === 'goals') && (
                       <>
                         <InfoCard
                           title="商业目标"
-                          icon={<Target className="w-3.5 h-3.5" />}
+                          icon={<Target className="w-4 h-4" />}
                           items={decoded.businessGoals}
                         />
                         <InfoCard
                           title="核心量化 KPI"
-                          icon={<TrendingUp className="w-3.5 h-3.5" />}
+                          icon={<TrendingUp className="w-4 h-4" />}
                           items={decoded.kpis}
                         />
                       </>
@@ -812,13 +780,13 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                     {(decodedFilter === 'all' || decodedFilter === 'rules') && (
                       <>
                         <InfoCard
-                          title="明确必选项 (Mandatories)"
-                          icon={<ListChecks className="w-3.5 h-3.5" />}
+                          title="明确必选项（Mandatories）"
+                          icon={<ListChecks className="w-4 h-4" />}
                           items={decoded.mandatories}
                         />
                         <InfoCard
                           title="约束与红线"
-                          icon={<ShieldAlert className="w-3.5 h-3.5" />}
+                          icon={<ShieldAlert className="w-4 h-4" />}
                           items={decoded.constraints}
                           tone="warn"
                         />
@@ -828,92 +796,134 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                       <>
                         <InfoCard
                           title="AE 视角隐含诉求"
-                          icon={<Lightbulb className="w-3.5 h-3.5" />}
+                          icon={<Lightbulb className="w-4 h-4" />}
                           items={decoded.implicitNeeds}
                           tone="accent"
                         />
                         <InfoCard
                           title="关键信息缺口雷达"
-                          icon={<AlertCircle className="w-3.5 h-3.5" />}
+                          icon={<AlertCircle className="w-4 h-4" />}
                           items={decoded.missingGaps}
                           tone="danger"
+                          actionLabel="转为对齐追问"
+                          onItemAction={handleConvertGapToQuestion}
                         />
                       </>
                     )}
                   </div>
-                )}
-              </section>
+                </div>
+              )}
 
-              {/* 3. Swipeable Single/Multi-Select Alignment Question Deck */}
-              <div ref={alignmentRef} className="scroll-mt-4">
-                <AlignmentCardDeck
-                  questions={questions}
-                  onUpdateQuestion={updateQuestion}
-                  onAddQuestion={handleAddCustomQuestion}
-                  onRemoveQuestion={handleRemoveQuestion}
-                />
-              </div>
-
-              {/* 4. Compact AE Private Notes */}
-              <div className="rounded-xl border border-black/[0.07] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] px-4 py-3">
-                <button
-                  type="button"
-                  onClick={() => setShowPrivateNotes(!showPrivateNotes)}
-                  className="w-full flex items-center justify-between gap-2 text-left"
-                >
-                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-700 dark:text-zinc-200">
-                    <Lock className="w-3.5 h-3.5 text-zinc-400" />
-                    AE 私下掌握的额外上下文
-                    <span className="text-[11px] font-normal text-zinc-400">
-                      （仅喂给策略 Agent，不发给客户）
-                    </span>
-                  </span>
-                  <span className="text-[11px] text-zinc-400 inline-flex items-center gap-1 shrink-0">
-                    {privateDraft.trim() && !showPrivateNotes && (
-                      <span className="text-[#225d4e] dark:text-emerald-400">已填写</span>
-                    )}
-                    {showPrivateNotes ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
+              {activeTab === 'source' && (
+                <div className="space-y-4">
+                  {/* Attachments & Upload */}
+                  <div className="rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
+                        已归档 Brief 文件（支持直接拖入窗口）
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => void handleImportFile()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] hover:border-[#225d4e] text-[12px] font-medium text-zinc-700 dark:text-zinc-200 transition-colors"
+                      >
+                        <FileUp className="w-3.5 h-3.5" />
+                        导入新文件
+                      </button>
+                    </div>
+                    {project.brief.attachments.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {project.brief.attachments.map((att) => (
+                          <span
+                            key={att.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-50 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.08] text-[12px] text-zinc-700 dark:text-zinc-200"
+                          >
+                            <span className="px-1.5 py-px rounded bg-[#225d4e]/15 text-[#225d4e] dark:text-emerald-300 text-[10px] font-mono font-semibold uppercase">
+                              {att.ext || 'DOC'}
+                            </span>
+                            <span className="max-w-[260px] truncate">{att.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveAttachment(att.id, att.name)}
+                              className="text-zinc-400 hover:text-rose-500"
+                              title="移除附件"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
                     ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
+                      <p className="text-[12.5px] text-zinc-400">
+                        暂无附件，可直接将 PDF / Word / PPT / 截图拖进此页面。
+                      </p>
                     )}
-                  </span>
-                </button>
-                {showPrivateNotes && (
-                  <textarea
-                    rows={3}
-                    value={privateDraft}
-                    onChange={(e) => setPrivateDraft(e.target.value)}
-                    onBlur={() => void commitBriefText()}
-                    placeholder="例如：甲方老板最近很喜欢某建筑展风格、实际能压下来的真实底线、不想撞车的竞品活动…"
-                    className="mt-2.5 w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-zinc-50/70 dark:bg-[#141518] focus:bg-white dark:focus:bg-[#141518] text-[12.5px] text-zinc-800 dark:text-zinc-100 outline-none focus:border-[#225d4e] leading-relaxed transition-colors"
-                  />
-                )}
-              </div>
+                  </div>
+
+                  {/* Editable Raw Text */}
+                  <div className="rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
+                        原始 Brief 文本与补充说明
+                      </h3>
+                      <button
+                        type="button"
+                        disabled={isAgentRunning || !canDecode}
+                        onClick={() => void handleDecode()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[12px] font-medium transition-colors"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        保存并重新拆解
+                      </button>
+                    </div>
+                    <textarea
+                      rows={8}
+                      value={rawDraft}
+                      onChange={(e) => setRawDraft(e.target.value)}
+                      onBlur={() => void commitBriefText()}
+                      placeholder="粘贴微信记录、邮件需求或客户补充口径…"
+                      className="w-full rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-zinc-50/70 dark:bg-[#141518] focus:bg-white dark:focus:bg-[#141518] p-3.5 text-[13px] text-zinc-800 dark:text-zinc-100 leading-relaxed outline-none focus:border-[#225d4e] resize-y selectable"
+                    />
+                  </div>
+
+                  {/* Domain Critical Risks */}
+                  <div className="rounded-2xl border border-amber-500/25 bg-amber-50/60 dark:bg-amber-950/20 p-5 space-y-2.5">
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-900 dark:text-amber-300">
+                      <AlertTriangle className="w-4 h-4" />
+                      {preset.shortLabel} · AE 前置排雷清单
+                    </div>
+                    <ul className="text-[12.5px] text-amber-950/85 dark:text-amber-200/85 space-y-1.5 list-disc pl-5 leading-relaxed">
+                      {preset.criticalRisks.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Non-wrapping Sticky Bottom CTA Bar */}
+          {/* Clean Sticky Bottom CTA Bar */}
           <div className="shrink-0 px-6 py-3 border-t border-black/[0.07] dark:border-white/[0.08] bg-white/95 dark:bg-[#16171B] backdrop-blur-sm flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2 text-[12px] text-zinc-500 dark:text-zinc-400 min-w-0">
+            <div className="flex items-center gap-2 text-[12.5px] text-zinc-500 dark:text-zinc-400 min-w-0">
               {project.brief.isAligned ? (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="truncate">需求基准已对齐，可随时生成或迭代多套策略创意</span>
+                  <span className="truncate">需求基准已锁定，可随时进入或重新生成策略方案</span>
                 </>
               ) : pendingCount === 0 && questions.length > 0 ? (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="truncate">
-                    全部 {questions.length} 项追问已处理
-                    {askClientCount > 0 ? `（含 ${askClientCount} 项待向客户确认）` : ''}
+                    全部 {questions.length} 项对齐已处理
+                    {askClientCount > 0 ? `（含 ${askClientCount} 项待问客户）` : ''}
                   </span>
                 </>
               ) : (
                 <>
                   <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
                   <span className="truncate">
-                    还有 {pendingCount} 项待对齐，建议确认后启动策略调研
+                    还有 {pendingCount} 项待对齐，建议确认后启动策略生成
                   </span>
                 </>
               )}
@@ -968,11 +978,11 @@ const MetadataEditor: React.FC<{
 }> = ({ project, onChange }) => (
   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-[12px]">
     <label className="space-y-1">
-      <span className="text-[10.5px] text-zinc-400">活动类型</span>
+      <span className="text-[11px] text-zinc-400">活动类型</span>
       <select
         value={project.eventType}
         onChange={(e) => onChange({ ...project, eventType: e.target.value as EventType })}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#1C1D22] outline-none focus:border-[#225d4e]"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
       >
         <option value="popup">快闪 Pop-up</option>
         <option value="roadshow">路演巡展</option>
@@ -980,49 +990,49 @@ const MetadataEditor: React.FC<{
       </select>
     </label>
     <label className="space-y-1">
-      <span className="text-[10.5px] text-zinc-400">城市 / 商圈</span>
+      <span className="text-[11px] text-zinc-400">城市 / 商圈</span>
       <input
         value={project.city}
         onChange={(e) => onChange({ ...project, city: e.target.value })}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#1C1D22] outline-none focus:border-[#225d4e]"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
       />
     </label>
     <label className="space-y-1">
-      <span className="text-[10.5px] text-zinc-400">面积 (㎡)</span>
+      <span className="text-[11px] text-zinc-400">面积 (㎡)</span>
       <input
         type="number"
         value={project.venueAreaSqm}
         onChange={(e) => onChange({ ...project, venueAreaSqm: Number(e.target.value) || 0 })}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#1C1D22] outline-none focus:border-[#225d4e] tabular-nums"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] tabular-nums"
       />
     </label>
     <label className="space-y-1">
-      <span className="text-[10.5px] text-zinc-400">目标开展日</span>
+      <span className="text-[11px] text-zinc-400">目标开展日</span>
       <input
         type="date"
         value={project.targetDate}
         onChange={(e) => onChange({ ...project, targetDate: e.target.value })}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#1C1D22] outline-none focus:border-[#225d4e] tabular-nums"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] tabular-nums"
       />
     </label>
     <label className="space-y-1">
-      <span className="text-[10.5px] text-zinc-400">预算下限 (¥)</span>
+      <span className="text-[11px] text-zinc-400">预算下限 (¥)</span>
       <input
         type="number"
         step={10000}
         value={project.budgetMin}
         onChange={(e) => onChange({ ...project, budgetMin: Number(e.target.value) || 0 })}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#1C1D22] outline-none focus:border-[#225d4e] tabular-nums"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] tabular-nums"
       />
     </label>
     <label className="space-y-1">
-      <span className="text-[10.5px] text-zinc-400">预算上限 (¥)</span>
+      <span className="text-[11px] text-zinc-400">预算上限 (¥)</span>
       <input
         type="number"
         step={10000}
         value={project.budgetMax}
         onChange={(e) => onChange({ ...project, budgetMax: Number(e.target.value) || 0 })}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#1C1D22] outline-none focus:border-[#225d4e] tabular-nums"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] tabular-nums"
       />
     </label>
   </div>
@@ -1033,7 +1043,9 @@ const InfoCard: React.FC<{
   icon: React.ReactNode
   items: string[]
   tone?: 'default' | 'accent' | 'warn' | 'danger'
-}> = ({ title, icon, items, tone = 'default' }) => {
+  actionLabel?: string
+  onItemAction?: (item: string) => void
+}> = ({ title, icon, items, tone = 'default', actionLabel, onItemAction }) => {
   const toneStyles =
     tone === 'accent'
       ? {
@@ -1060,24 +1072,36 @@ const InfoCard: React.FC<{
             }
 
   return (
-    <div className={`rounded-xl border p-4 shadow-[0_1px_2px_rgba(0,0,0,0.015)] ${toneStyles.card}`}>
-      <div className="flex items-center justify-between gap-2 mb-2.5">
-        <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-100">
+    <div className={`rounded-2xl border p-5 shadow-[0_1px_2px_rgba(0,0,0,0.015)] ${toneStyles.card}`}>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2 text-[13px] font-semibold text-zinc-800 dark:text-zinc-100">
           <span className={toneStyles.icon}>{icon}</span>
           <span>{title}</span>
         </div>
-        <span className="text-[10.5px] tabular-nums text-zinc-400 px-1.5 py-px rounded bg-black/[0.04] dark:bg-white/[0.07]">
+        <span className="text-[11px] tabular-nums text-zinc-400 px-1.5 py-px rounded bg-black/[0.04] dark:bg-white/[0.07]">
           {items.length}
         </span>
       </div>
       {items.length === 0 ? (
-        <p className="text-[12px] text-zinc-400">暂无记录</p>
+        <p className="text-[12.5px] text-zinc-400">暂无记录</p>
       ) : (
-        <ul className="space-y-2 text-[12.5px] text-zinc-600 dark:text-zinc-300 leading-[1.68]">
+        <ul className="space-y-2.5 text-[13px] text-zinc-600 dark:text-zinc-300 leading-[1.7]">
           {items.map((item, idx) => (
-            <li key={idx} className="flex items-start gap-2">
-              <span className={`w-1.5 h-1.5 rounded-full mt-[9px] shrink-0 ${toneStyles.dot}`} />
-              <span className="flex-1">{renderFormattedBullet(item)}</span>
+            <li key={idx} className="flex items-start gap-2.5 group">
+              <span className={`w-1.5 h-1.5 rounded-full mt-[10px] shrink-0 ${toneStyles.dot}`} />
+              <div className="flex-1 min-w-0 space-y-1">
+                <div>{renderFormattedBullet(item)}</div>
+                {actionLabel && onItemAction && (
+                  <button
+                    type="button"
+                    onClick={() => onItemAction(item)}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#225d4e] dark:text-emerald-300 hover:underline"
+                  >
+                    <Plus className="w-3 h-3" />
+                    {actionLabel}
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>

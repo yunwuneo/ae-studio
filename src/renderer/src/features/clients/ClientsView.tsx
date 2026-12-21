@@ -59,6 +59,9 @@ export const ClientsView: React.FC = () => {
     )
   }
 
+  const sourceClient = clients.find((c) => c.id === draft?.id) || null
+  const isDirty = Boolean(draft && sourceClient && JSON.stringify(draft) !== JSON.stringify(sourceClient))
+
   return (
     <div className="h-full flex overflow-hidden">
       {/* Left Client List */}
@@ -134,22 +137,32 @@ export const ClientsView: React.FC = () => {
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {isDirty && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-medium">
+                    有未保存修改
+                  </span>
+                )}
                 <button
                   onClick={() => {
                     if (window.confirm(`确定删除客户「${draft.name}」吗？`)) {
                       void deleteClient(draft.id)
                     }
                   }}
+                  title="删除客户档案"
                   className="px-2.5 py-1.5 rounded-lg text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-red-600 hover:bg-red-500/10"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => void saveClient(draft)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] text-white text-[12.5px] font-medium shadow-xs"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-white text-[12.5px] font-medium shadow-xs transition-colors ${
+                    isDirty
+                      ? 'bg-[#225d4e] hover:bg-[#1b4b3e] ring-2 ring-[#225d4e]/25'
+                      : 'bg-[#225d4e]/85 hover:bg-[#225d4e]'
+                  }`}
                 >
                   <Save className="w-3.5 h-3.5" />
-                  保存档案
+                  {isDirty ? '保存修改' : '已同步保存'}
                 </button>
               </div>
             </div>
@@ -241,65 +254,81 @@ export const ClientsView: React.FC = () => {
                   + 添加决策人
                 </button>
               </div>
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {draft.stakeholders.map((st, idx) => (
                   <div
                     key={st.id}
-                    className="grid grid-cols-12 gap-2 p-2.5 rounded-lg bg-zinc-50 dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06]"
+                    className="rounded-xl bg-zinc-50 dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.07] p-3 space-y-2.5"
                   >
-                    <input
-                      value={st.name}
-                      onChange={(e) => {
-                        const list = [...draft.stakeholders]
-                        list[idx] = { ...st, name: e.target.value }
-                        setDraft({ ...draft, stakeholders: list })
-                      }}
-                      placeholder="姓名"
-                      className="col-span-2 px-2 py-1 rounded bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12px]"
-                    />
-                    <input
-                      value={st.role}
-                      onChange={(e) => {
-                        const list = [...draft.stakeholders]
-                        list[idx] = { ...st, role: e.target.value }
-                        setDraft({ ...draft, stakeholders: list })
-                      }}
-                      placeholder="职位角色"
-                      className="col-span-2 px-2 py-1 rounded bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12px]"
-                    />
-                    <input
-                      value={st.aestheticPref}
-                      onChange={(e) => {
-                        const list = [...draft.stakeholders]
-                        list[idx] = { ...st, aestheticPref: e.target.value }
-                        setDraft({ ...draft, stakeholders: list })
-                      }}
-                      placeholder="审美/调性偏好"
-                      className="col-span-4 px-2 py-1 rounded bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12px]"
-                    />
-                    <input
-                      value={st.coreConcern}
-                      onChange={(e) => {
-                        const list = [...draft.stakeholders]
-                        list[idx] = { ...st, coreConcern: e.target.value }
-                        setDraft({ ...draft, stakeholders: list })
-                      }}
-                      placeholder="考核/核心关切"
-                      className="col-span-3 px-2 py-1 rounded bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          stakeholders: draft.stakeholders.filter((s) => s.id !== st.id)
-                        })
-                      }
-                      title="移除决策人"
-                      className="col-span-1 flex items-center justify-center text-zinc-400 hover:text-red-500"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <label className="flex-1 space-y-1">
+                        <span className="text-[10.5px] text-zinc-400">姓名</span>
+                        <input
+                          value={st.name}
+                          onChange={(e) => {
+                            const list = [...draft.stakeholders]
+                            list[idx] = { ...st, name: e.target.value }
+                            setDraft({ ...draft, stakeholders: list })
+                          }}
+                          placeholder="姓名"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12.5px] outline-none focus:border-[#225d4e]"
+                        />
+                      </label>
+                      <label className="flex-1 space-y-1">
+                        <span className="text-[10.5px] text-zinc-400">职位角色</span>
+                        <input
+                          value={st.role}
+                          onChange={(e) => {
+                            const list = [...draft.stakeholders]
+                            list[idx] = { ...st, role: e.target.value }
+                            setDraft({ ...draft, stakeholders: list })
+                          }}
+                          placeholder="职位角色"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12.5px] outline-none focus:border-[#225d4e]"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            stakeholders: draft.stakeholders.filter((s) => s.id !== st.id)
+                          })
+                        }
+                        title="移除决策人"
+                        className="mt-4 p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[10.5px] text-zinc-400">审美 / 调性偏好</span>
+                        <input
+                          value={st.aestheticPref}
+                          onChange={(e) => {
+                            const list = [...draft.stakeholders]
+                            list[idx] = { ...st, aestheticPref: e.target.value }
+                            setDraft({ ...draft, stakeholders: list })
+                          }}
+                          placeholder="审美/调性偏好"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12.5px] outline-none focus:border-[#225d4e]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10.5px] text-zinc-400">考核 / 核心关切</span>
+                        <input
+                          value={st.coreConcern}
+                          onChange={(e) => {
+                            const list = [...draft.stakeholders]
+                            list[idx] = { ...st, coreConcern: e.target.value }
+                            setDraft({ ...draft, stakeholders: list })
+                          }}
+                          placeholder="考核/核心关切"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1C1D22] border border-black/[0.08] dark:border-white/[0.1] text-[12.5px] outline-none focus:border-[#225d4e]"
+                        />
+                      </label>
+                    </div>
                   </div>
                 ))}
               </div>

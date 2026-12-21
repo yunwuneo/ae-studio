@@ -96,6 +96,7 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
 
   sidebarCollapsed: boolean
   agentDrawerOpen: boolean
+  copilotDraftPrompt: string
   commandPaletteOpen: boolean
   newProjectModalOpen: boolean
 
@@ -122,6 +123,8 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   setExecutionSubView: (view: ExecutionSubView) => void
   setSidebarCollapsed: (v: boolean) => void
   setAgentDrawerOpen: (v: boolean) => void
+  openCopilotWithPrompt: (prompt?: string) => void
+  clearCopilotDraftPrompt: () => void
   setCommandPaletteOpen: (v: boolean) => void
   setNewProjectModalOpen: (v: boolean) => void
   setSelectedMindmapNodeId: (id: string | null) => void
@@ -228,6 +231,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   sidebarCollapsed: false,
   agentDrawerOpen: false,
+  copilotDraftPrompt: '',
   commandPaletteOpen: false,
   newProjectModalOpen: false,
 
@@ -311,6 +315,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setExecutionSubView: (executionSubView) => set({ executionSubView }),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setAgentDrawerOpen: (agentDrawerOpen) => set({ agentDrawerOpen }),
+  openCopilotWithPrompt: (prompt) =>
+    set({ agentDrawerOpen: true, copilotDraftPrompt: prompt ?? '' }),
+  clearCopilotDraftPrompt: () => set({ copilotDraftPrompt: '' }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setNewProjectModalOpen: (newProjectModalOpen) => set({ newProjectModalOpen }),
   setSelectedMindmapNodeId: (selectedMindmapNodeId) => set({ selectedMindmapNodeId }),

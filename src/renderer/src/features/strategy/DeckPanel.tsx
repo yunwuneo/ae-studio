@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -14,8 +14,11 @@ interface DeckPanelProps {
   project: Project
 }
 
+type DeckEditorTab = 'content' | 'visual' | 'notes'
+
 export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
   const { selectedSlideId, setSelectedSlideId, updateProject, exportProject } = useWorkspaceStore()
+  const [editorTab, setEditorTab] = useState<DeckEditorTab>('content')
 
   const slides = [...project.deckSlides].sort((a, b) => a.orderIndex - b.orderIndex)
   const activeSlide = slides.find((s) => s.id === selectedSlideId) || slides[0] || null
@@ -280,121 +283,166 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
             </div>
           </div>
 
-          {/* Structured Fields Editor */}
-          <div className="max-w-4xl mx-auto rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1C1D22] p-5 space-y-4">
-            <div className="grid grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">页面主标题</label>
-                <input
-                  value={activeSlide.title}
-                  onChange={(e) => updateSlide(activeSlide.id, { title: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
-                />
+          {/* Compact Tabbed Editor (keeps 16:9 slide preview visible above!) */}
+          <div className="max-w-4xl mx-auto rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1C1D22] overflow-hidden">
+            <div className="px-5 py-2.5 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 bg-zinc-50/60 dark:bg-white/[0.02]">
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.07] text-[12px]">
+                {(
+                  [
+                    { key: 'content', label: '内容与要点' },
+                    { key: 'visual', label: `配图与版式${linkedRefs.length ? ` (${linkedRefs.length})` : ''}` },
+                    { key: 'notes', label: '演讲口播' }
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setEditorTab(t.key)}
+                    className={`px-3 py-1 rounded-md transition-all ${
+                      editorTab === t.key
+                        ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-medium shadow-xs'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">页面副标题</label>
-                <input
-                  value={activeSlide.subtitle}
-                  onChange={(e) => updateSlide(activeSlide.id, { subtitle: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
-                />
-              </div>
+              <span className="text-[11px] text-zinc-400">修改实时同步到上方预览</span>
             </div>
 
-            <div>
-              <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
-                核心论点 (Key Message)
-              </label>
-              <input
-                value={activeSlide.keyMessage}
-                onChange={(e) => updateSlide(activeSlide.id, { keyMessage: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
-              />
-            </div>
+            <div className="p-5 space-y-4">
+              {editorTab === 'content' && (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
+                        页面主标题
+                      </label>
+                      <input
+                        value={activeSlide.title}
+                        onChange={(e) => updateSlide(activeSlide.id, { title: e.target.value })}
+                        className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
+                        页面副标题
+                      </label>
+                      <input
+                        value={activeSlide.subtitle}
+                        onChange={(e) => updateSlide(activeSlide.id, { subtitle: e.target.value })}
+                        className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
+                      />
+                    </div>
+                  </div>
 
-            <div>
-              <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
-                页面核心要点（每行一条）
-              </label>
-              <textarea
-                rows={4}
-                value={activeSlide.bullets.join('\n')}
-                onChange={(e) =>
-                  updateSlide(activeSlide.id, {
-                    bullets: e.target.value.split('\n').filter((l) => l.trim().length > 0)
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] leading-relaxed outline-none focus:border-[#225d4e]"
-              />
-            </div>
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
+                      核心论点（Key Message）
+                    </label>
+                    <input
+                      value={activeSlide.keyMessage}
+                      onChange={(e) => updateSlide(activeSlide.id, { keyMessage: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
+                    />
+                  </div>
 
-            <div className="grid grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">版式排版建议</label>
-                <input
-                  value={activeSlide.layoutHint}
-                  onChange={(e) => updateSlide(activeSlide.id, { layoutHint: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">视觉画面提示</label>
-                <input
-                  value={activeSlide.visualNotes}
-                  onChange={(e) => updateSlide(activeSlide.id, { visualNotes: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] outline-none"
-                />
-              </div>
-            </div>
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
+                      页面核心要点（每行一条）
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={activeSlide.bullets.join('\n')}
+                      onChange={(e) =>
+                        updateSlide(activeSlide.id, {
+                          bullets: e.target.value.split('\n').filter((l) => l.trim().length > 0)
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] leading-relaxed outline-none focus:border-[#225d4e]"
+                    />
+                  </div>
+                </>
+              )}
 
-            {/* Linked Moodboard References Picker */}
-            {project.references.length > 0 && (
-              <div>
-                <label className="block text-[11.5px] font-medium text-zinc-500 mb-1.5">
-                  绑定灵感板参考图（选中后预览可见，导出 `.pptx` 时自动嵌入本页右侧）
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {project.references.map((ref) => {
-                    const bound = activeSlide.referenceIds.includes(ref.id)
-                    const thumb = ref.localAssetUrl || ref.imageUrl
-                    return (
-                      <button
-                        key={ref.id}
-                        type="button"
-                        onClick={() => toggleSlideRef(ref.id)}
-                        className={`inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-lg border text-[11.5px] transition-all ${
-                          bound
-                            ? 'border-[#225d4e] bg-[#225d4e]/10 text-[#225d4e] dark:text-emerald-300 font-medium'
-                            : 'border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.03] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50'
-                        }`}
-                      >
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={ref.title}
-                            className="w-6 h-6 rounded object-cover shrink-0"
-                          />
-                        ) : (
-                          <span className="w-6 h-6 rounded bg-zinc-300 dark:bg-zinc-700 inline-block shrink-0" />
-                        )}
-                        <span className="max-w-[160px] truncate">{ref.title}</span>
-                      </button>
-                    )
-                  })}
+              {editorTab === 'visual' && (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
+                        版式排版建议
+                      </label>
+                      <input
+                        value={activeSlide.layoutHint}
+                        onChange={(e) => updateSlide(activeSlide.id, { layoutHint: e.target.value })}
+                        className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] outline-none focus:border-[#225d4e]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
+                        视觉画面提示
+                      </label>
+                      <input
+                        value={activeSlide.visualNotes}
+                        onChange={(e) => updateSlide(activeSlide.id, { visualNotes: e.target.value })}
+                        className="w-full px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] outline-none focus:border-[#225d4e]"
+                      />
+                    </div>
+                  </div>
+
+                  {project.references.length > 0 && (
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-zinc-500 mb-1.5">
+                        绑定灵感板参考图（导出 .pptx 时自动嵌入本页右侧）
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {project.references.map((ref) => {
+                          const bound = activeSlide.referenceIds.includes(ref.id)
+                          const thumb = ref.localAssetUrl || ref.imageUrl
+                          return (
+                            <button
+                              key={ref.id}
+                              type="button"
+                              onClick={() => toggleSlideRef(ref.id)}
+                              className={`inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-lg border text-[11.5px] transition-all ${
+                                bound
+                                  ? 'border-[#225d4e] bg-[#225d4e]/10 text-[#225d4e] dark:text-emerald-300 font-medium'
+                                  : 'border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.03] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50'
+                              }`}
+                            >
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={ref.title}
+                                  className="w-6 h-6 rounded object-cover shrink-0"
+                                />
+                              ) : (
+                                <span className="w-6 h-6 rounded bg-zinc-300 dark:bg-zinc-700 inline-block shrink-0" />
+                              )}
+                              <span className="max-w-[160px] truncate">{ref.title}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {editorTab === 'notes' && (
+                <div>
+                  <label className="block text-[11.5px] font-medium text-zinc-500 mb-1.5">
+                    提案演讲口播备注（导出 PPT 时自动写入演讲者备注栏）
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={activeSlide.speakerNotes}
+                    onChange={(e) => updateSlide(activeSlide.id, { speakerNotes: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] leading-relaxed outline-none focus:border-[#225d4e]"
+                  />
                 </div>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[11.5px] font-medium text-zinc-500 mb-1">
-                提案演讲口播备注（导出 PPT 时自动写入演讲者备注栏）
-              </label>
-              <textarea
-                rows={2}
-                value={activeSlide.speakerNotes}
-                onChange={(e) => updateSlide(activeSlide.id, { speakerNotes: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] leading-relaxed outline-none"
-              />
+              )}
             </div>
           </div>
         </div>

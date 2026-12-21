@@ -22,6 +22,8 @@ import type { AlignmentQuestion, AlignmentSelectionMode } from '@shared/types'
 
 interface AlignmentCardDeckProps {
   questions: AlignmentQuestion[]
+  focusQuestionId?: string | null
+  onConsumeFocusQuestion?: () => void
   onUpdateQuestion: (qId: string, updater: (q: AlignmentQuestion) => AlignmentQuestion) => void
   onAddQuestion: () => string
   onRemoveQuestion: (qId: string) => void
@@ -58,6 +60,8 @@ function deriveStatus(
 
 export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
   questions,
+  focusQuestionId,
+  onConsumeFocusQuestion,
   onUpdateQuestion,
   onAddQuestion,
   onRemoveQuestion
@@ -67,6 +71,16 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null)
   const [newOptionDraft, setNewOptionDraft] = useState('')
   const [customDrafts, setCustomDrafts] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    if (!focusQuestionId) return
+    const idx = questions.findIndex((q) => q.id === focusQuestionId)
+    if (idx >= 0) {
+      setViewMode('deck')
+      setActiveIndex(idx)
+      onConsumeFocusQuestion?.()
+    }
+  }, [focusQuestionId, questions, onConsumeFocusQuestion])
 
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const lastWheelNavRef = useRef<number>(0)
@@ -396,34 +410,15 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
 
                 return (
                   <div key={q.id} className="w-full shrink-0 p-5 space-y-4">
-                    {/* Card Top Meta Row */}
+                    {/* Card Top Meta Row: Clean & Unmistakably Interactive */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 tabular-nums">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11.5px] font-semibold bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 tabular-nums">
                           Q{idx + 1} / {count}
                         </span>
-                        <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-black/[0.05] dark:bg-white/[0.08] text-zinc-600 dark:text-zinc-300">
+                        <span className="text-[12px] font-medium text-zinc-500 dark:text-zinc-400">
                           {q.category}
                         </span>
-
-                        {/* Explicit & Clickable Single / Multi Mode Badge */}
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMode(q)}
-                          title="点击切换单选 / 多选模式"
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
-                            mode === 'single'
-                              ? 'border-black/[0.09] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50'
-                              : 'border-teal-500/30 bg-teal-50/70 dark:bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:border-teal-500/60'
-                          }`}
-                        >
-                          {mode === 'single' ? (
-                            <CircleDot className="w-3 h-3" />
-                          ) : (
-                            <CheckSquare className="w-3 h-3" />
-                          )}
-                          <span>{mode === 'single' ? '单选' : '多选'}</span>
-                        </button>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -440,28 +435,15 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                                   : 'ask_client'
                             }))
                           }
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors ${
                             q.status === 'ask_client'
-                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              : q.status === 'answered'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-black/[0.045] dark:bg-white/[0.08] text-zinc-500 hover:text-amber-700 dark:hover:text-amber-300'
+                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                              : 'border-black/[0.09] dark:border-white/[0.11] bg-zinc-50 dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-amber-500/50 hover:text-amber-700 dark:hover:text-amber-300'
                           }`}
-                          title="点击切换「待向客户确认」标记"
+                          title="把这个问题记入待向客户确认清单"
                         >
-                          {q.status === 'ask_client' ? (
-                            <>
-                              <Clock3 className="w-3 h-3" />
-                              待向客户确认
-                            </>
-                          ) : q.status === 'answered' ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              已对齐
-                            </>
-                          ) : (
-                            '待回答'
-                          )}
+                          <Clock3 className="w-3 h-3" />
+                          {q.status === 'ask_client' ? '已标待问客户' : '标为待问客户'}
                         </button>
 
                         <button
@@ -470,14 +452,14 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                             setEditingId(isEditing ? null : q.id)
                             setNewOptionDraft('')
                           }}
-                          title={isEditing ? '完成编辑' : '编辑问题与选项'}
-                          className={`p-1 rounded-md transition-colors ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors ${
                             isEditing
-                              ? 'bg-[#225d4e] text-white'
-                              : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                              ? 'bg-[#225d4e] border-[#225d4e] text-white'
+                              : 'border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50'
                           }`}
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-3 h-3" />
+                          {isEditing ? '完成' : '编辑'}
                         </button>
 
                         <button
@@ -487,7 +469,7 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                             onRemoveQuestion(q.id)
                           }}
                           title="删除此对齐项"
-                          className="p-1 rounded-md text-zinc-400 hover:text-rose-500 hover:bg-rose-500/[0.08] transition-colors"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-500/[0.08] transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -585,8 +567,26 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                       </div>
                     )}
 
-                    {/* Radio / Checkbox Options Grid */}
-                    <div className={`grid gap-2 ${useTwoCol ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                    {/* Options Section Header + Mode Switch */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[11.5px] text-zinc-400">
+                        <span>点击下方选项快速对齐</span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMode(q)}
+                          className="inline-flex items-center gap-1 text-[#225d4e] dark:text-emerald-300 hover:underline font-medium"
+                        >
+                          {mode === 'single' ? (
+                            <CircleDot className="w-3 h-3" />
+                          ) : (
+                            <CheckSquare className="w-3 h-3" />
+                          )}
+                          {mode === 'single' ? '当前单选 · 切为多选' : '当前多选 · 切为单选'}
+                        </button>
+                      </div>
+
+                      {/* Radio / Checkbox Options Grid */}
+                      <div className={`grid gap-2 ${useTwoCol ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                       {q.suggestedOptions.map((opt) => {
                         const selected = q.selectedOptions.includes(opt)
                         const isAskOpt = ASK_CLIENT_CUE.test(opt)
@@ -634,6 +634,7 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                           </button>
                         )
                       })}
+                      </div>
                     </div>
 
                     {/* Supplemental Input */}

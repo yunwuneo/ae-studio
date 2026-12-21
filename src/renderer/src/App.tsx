@@ -160,9 +160,14 @@ export default function App(): React.ReactElement {
 
             {navSection === 'project-workspace' && activeProject ? (
               <div className="flex items-center gap-2 min-w-0">
-                <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 text-[11px] font-medium shrink-0">
-                  {EVENT_DOMAIN_PRESETS[activeProject.eventType].shortLabel}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setNavSection('projects')}
+                  className="app-no-drag text-[12px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors shrink-0 hidden sm:inline"
+                >
+                  项目
+                </button>
+                <span className="text-zinc-300 dark:text-zinc-600 hidden sm:inline">/</span>
                 <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                   {activeProject.name}
                 </span>
@@ -171,6 +176,9 @@ export default function App(): React.ReactElement {
                     · {activeClient.name}
                   </span>
                 )}
+                <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 text-[11px] font-medium shrink-0 hidden lg:inline">
+                  {EVENT_DOMAIN_PRESETS[activeProject.eventType].shortLabel}
+                </span>
               </div>
             ) : (
               <span className="text-[13px] font-semibold text-zinc-800 dark:text-zinc-100">
@@ -200,11 +208,11 @@ export default function App(): React.ReactElement {
 
             <button
               onClick={() => setAgentDrawerOpen(!agentDrawerOpen)}
-              title="切换 Agent 协作者抽屉 (⌘I)"
+              title="打开或收起 AI 协作者抽屉 (⌘I)"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors ${
                 agentDrawerOpen || isAgentRunning
                   ? 'bg-[#225d4e] text-white'
-                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                  : 'border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-zinc-700 dark:text-zinc-200 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300'
               }`}
             >
               {isAgentRunning ? (
@@ -212,8 +220,8 @@ export default function App(): React.ReactElement {
               ) : (
                 <Bot className="w-3.5 h-3.5" />
               )}
-              <span>{isAgentRunning ? 'Agent 推演中' : 'Agent 协作者'}</span>
-              <PanelRight className="w-3.5 h-3.5 opacity-75" />
+              <span>{isAgentRunning ? 'AI 推演中' : 'AI 协作者'}</span>
+              <PanelRight className="w-3.5 h-3.5 opacity-65" />
             </button>
           </div>
         </header>

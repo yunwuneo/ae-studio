@@ -55,6 +55,7 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
   const [lightboxId, setLightboxId] = useState<string>()
   const [failedSrcs, setFailedSrcs] = useState<Record<string, boolean>>({})
   const [pickerProjectId, setPickerProjectId] = useState<string>()
+  const [bindingCardId, setBindingCardId] = useState<string | null>(null)
   const [promotingKeys, setPromotingKeys] = useState<string[]>([])
   const promotions = useRef(new Set<string>())
 
@@ -686,59 +687,90 @@ export const MoodboardPanel: React.FC<MoodboardPanelProps> = ({ project }) => {
                 )}
 
                 <div className="flex flex-1 flex-col gap-3 p-4">
-                  {note && <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{note}</p>}
+                  {note && <p className="line-clamp-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{note}</p>}
                   {item.highlights.length > 0 && (
-                    <ul className="space-y-1.5 text-[12px] text-zinc-600 dark:text-zinc-300 leading-relaxed list-disc pl-4">
-                      {item.highlights.map((h, i) => <li key={i}>{h}</li>)}
+                    <ul className="space-y-1 text-[12px] text-zinc-600 dark:text-zinc-300 leading-relaxed list-disc pl-4">
+                      {item.highlights.slice(0, 2).map((h, i) => <li key={i} className="line-clamp-2">{h}</li>)}
                     </ul>
                   )}
 
-                  {/* Bind Zone & Bind Slide Controls */}
-                  <div className={`mt-auto space-y-2 ${item.highlights.length ? 'border-t border-black/[0.06] pt-2.5 dark:border-white/[0.07]' : ''}`}>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <select
-                        value={item.linkedZone}
-                        onChange={(e) => updateRefZone(item.id, e.target.value)}
-                        className="px-2 py-1 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[11px] text-zinc-600 dark:text-zinc-300 outline-none truncate"
-                      >
-                        <option value="">关联空间分区…</option>
-                        {zones.map((z) => (
-                          <option key={z.id} value={z.name}>
-                            {z.name}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        defaultValue=""
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            bindRefToSlide(item.id, e.target.value)
-                            e.target.value = ''
-                          }
-                        }}
-                        className="px-2 py-1 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[11px] text-[#225d4e] dark:text-emerald-300 outline-none truncate"
-                      >
-                        <option value="">+ 绑定至 PPT 页…</option>
-                        {project.deckSlides.map((s, idx) => (
-                          <option key={s.id} value={s.id}>
-                            P{idx + 1} · {s.slideType}
-                          </option>
-                        ))}
-                      </select>
+                  {/* Bound Tags + Collapsible Zone/Slide Binder (replaces noisy permanent dual selects) */}
+                  <div className="mt-auto space-y-2 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-1 min-w-0">
+                        {item.linkedZone && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 font-medium truncate max-w-[140px]">
+                            分区：{item.linkedZone}
+                          </span>
+                        )}
+                        {project.deckSlides.some((s) => s.referenceIds.includes(item.id)) && (
+                          <span className="px-2 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.08] text-zinc-600 dark:text-zinc-300">
+                            已绑 PPT
+                          </span>
+                        )}
+                        {!item.linkedZone && !project.deckSlides.some((s) => s.referenceIds.includes(item.id)) && (
+                          <span className="text-zinc-400 truncate">{item.sourceName}</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setBindingCardId((cur) => (cur === item.id ? null : item.id))}
+                          className={`font-medium transition-colors ${
+                            bindingCardId === item.id
+                              ? 'text-[#225d4e] dark:text-emerald-300'
+                              : 'text-zinc-500 hover:text-[#225d4e] dark:text-zinc-400 dark:hover:text-emerald-300'
+                          }`}
+                        >
+                          {bindingCardId === item.id ? '收起关联' : '关联分区 / PPT'}
+                        </button>
+                        {item.sourceUrl && (
+                          <button
+                            type="button"
+                            onClick={() => void window.aeStudio.openExternal(item.sourceUrl)}
+                            className="inline-flex items-center gap-0.5 text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-400"
+                            title="打开原文来源"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                      <span className="truncate">{item.sourceName}</span>
-                      {item.sourceUrl && (
-                        <button
-                          onClick={() => void window.aeStudio.openExternal(item.sourceUrl)}
-                          className="inline-flex items-center gap-1 hover:text-[#225d4e] dark:hover:text-emerald-400 shrink-0"
+                    {bindingCardId === item.id && (
+                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        <select
+                          value={item.linkedZone}
+                          onChange={(e) => updateRefZone(item.id, e.target.value)}
+                          className="px-2 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[11.5px] text-zinc-700 dark:text-zinc-200 outline-none truncate"
                         >
-                          来源
-                          <ExternalLink className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
+                          <option value="">关联空间分区…</option>
+                          {zones.map((z) => (
+                            <option key={z.id} value={z.name}>
+                              {z.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              bindRefToSlide(item.id, e.target.value)
+                              e.target.value = ''
+                            }
+                          }}
+                          className="px-2 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[11.5px] text-[#225d4e] dark:text-emerald-300 outline-none truncate"
+                        >
+                          <option value="">+ 绑定至 PPT 页…</option>
+                          {project.deckSlides.map((s, idx) => (
+                            <option key={s.id} value={s.id}>
+                              P{idx + 1} · {s.slideType}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <footer className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-black/[0.06] px-4 py-2 text-[11px] dark:border-white/[0.07]">

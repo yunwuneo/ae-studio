@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { Archive, Bookmark, Plus, Search, Star, Upload, X } from 'lucide-react'
+import { Archive, Bookmark, Plus, Search, SlidersHorizontal, Star, Upload, X } from 'lucide-react'
 import type { LibraryImportDefaults, LibraryItem } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { AddAssetModal, CAPTURE_TABS, type AddAssetOptions, type CaptureTab } from './AddAssetModal'
@@ -11,8 +11,6 @@ import { BUTTON, BUTTON_ACTIVE, BUTTON_BASE, BUTTON_IDLE, DIVIDER, ICON_BUTTON_B
 import { DEFAULT_FILTERS, LibraryFilterBar, type LibraryFilters } from './LibraryFilterBar'
 import { assetCovers, httpUrl, libraryEntries, matchesAsset, type LibraryEntry } from './libraryModel'
 import { saveAssetFields } from './useAssetAutosave'
-
-const HIDE_HINT_KEY = 'ae.library.hideCaptureHint'
 
 function overlayOpen(): boolean {
   const { commandPaletteOpen, newProjectModalOpen } = useWorkspaceStore.getState()
@@ -27,7 +25,7 @@ export function LibraryView() {
   const [filters, setFilters] = useState<LibraryFilters>(DEFAULT_FILTERS)
   const [query, setQuery] = useState('')
   const [starredOnly, setStarredOnly] = useState(false)
-  const [hideCapture, setHideCapture] = useState(() => localStorage.getItem(HIDE_HINT_KEY) === 'true')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string>()
   const selectionRef = useRef<string | undefined>(undefined)
   const [projectMenuRequest, setProjectMenuRequest] = useState(0)
@@ -72,10 +70,16 @@ export function LibraryView() {
     })
   }, [entries, visible, lightbox])
 
-  const canReset = Boolean(query || starredOnly || Object.keys(DEFAULT_FILTERS).some((key) => {
-    const field = key as keyof LibraryFilters
-    return filters[field] !== DEFAULT_FILTERS[field]
-  }))
+  const activeAdvancedFilterCount =
+    Number(filters.kind !== 'all') +
+    Number(filters.category !== 'all') +
+    Number(Boolean(filters.clientId)) +
+    Number(Boolean(filters.projectId)) +
+    Number(filters.sort !== 'updated')
+
+  const canReset = Boolean(
+    query || starredOnly || filters.scope !== 'all' || activeAdvancedFilterCount > 0
+  )
 
   function reset(next: Partial<LibraryFilters> = {}): void {
     setFilters({ ...DEFAULT_FILTERS, ...next })
@@ -123,6 +127,7 @@ export function LibraryView() {
     const context = consumeLibraryNavContext()
     if (!context) return
     reset({ scope: context.scope ?? 'all', clientId: context.clientId ?? '', projectId: context.projectId ?? '' })
+    if (context.clientId || context.projectId) setFiltersOpen(true)
     const item = context.assetId && useWorkspaceStore.getState().libraryItems.find(({ id }) => id === context.assetId)
     select(item ? item.id : undefined)
     if (context.assetId && !item) notify('该资产已不在个人库中', 'info')
@@ -261,6 +266,8 @@ export function LibraryView() {
     else notify('无法读取这些文件的位置', 'error')
   }
 
+  const showFilterDrawer = filtersOpen || activeAdvancedFilterCount > 0
+
   return (
     <div
       ref={root}
@@ -286,45 +293,123 @@ export function LibraryView() {
       onDrop={handleDrop}
     >
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <header className={`sticky top-0 z-10 border-b bg-[#F7F7F5]/95 backdrop-blur-md dark:bg-[#141518]/95 ${DIVIDER}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 pb-3">
-            <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight">个人灵感与案例库</h1>
-              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                共 {libraryItems.length} 条个人资产 ·{' '}
-                <button type="button" className="text-[#225d4e] hover:underline dark:text-emerald-300" onClick={() => reset({ scope: 'pending' })}>{pendingCount} 条项目待沉淀</button>
-              </p>
+        {/* Single Sleek Header Bar (eliminates duplicate page title & 3-row filter wall) */}
+        <header className={`sticky top-0 z-10 border-b bg-white/90 backdrop-blur-md dark:bg-[#17181C]/95 ${DIVIDER}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5">
+            {/* Left: Clean Scope Switcher */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5 dark:bg-white/[0.07]" role="group" aria-label="来源范围">
+                {(
+                  [
+                    { key: 'all', label: '全部', count: entries.length },
+                    { key: 'library', label: '个人库', count: libraryItems.length },
+                    { key: 'pending', label: '待沉淀', count: pendingCount }
+                  ] as const
+                ).map(({ key, label, count }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={filters.scope === key}
+                    onClick={() => setFilters((c) => ({ ...c, scope: key }))}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] whitespace-nowrap transition-all ${
+                      filters.scope === key
+                        ? 'bg-white font-semibold text-zinc-900 shadow-xs dark:bg-[#262830] dark:text-zinc-100'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="text-[10.5px] font-mono opacity-65">{count}</span>
+                  </button>
+                ))}
+              </div>
+
+              <span className="text-[11.5px] text-zinc-400 hidden xl:inline">
+                支持 {shortcut(platform, 'V')} 粘贴截图 / 链接或拖拽归档
+              </span>
             </div>
+
+            {/* Right: Search + Star + Collapsible Filter Trigger + Primary CTA */}
             <div className="flex max-w-full flex-wrap items-center gap-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-500 dark:text-zinc-400" />
-                <input ref={search} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="搜索资产" placeholder="搜索资产…" className={`${INPUT_BASE} w-44 py-1.5 pr-16 pl-7 text-xs sm:w-48`} />
-                {query
-                  ? <button type="button" className={`${ICON_BUTTON_BASE} ${ICON_BUTTON_IDLE} absolute top-1/2 right-1 -translate-y-1/2 p-0.5`} aria-label="清空搜索" onClick={() => setQuery('')}><X className="size-3.5" /></button>
-                  : <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] text-zinc-500 dark:text-zinc-400">{findShortcut} /</kbd>}
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-400" />
+                <input
+                  ref={search}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  aria-label="搜索资产"
+                  placeholder="搜索资产…"
+                  className={`${INPUT_BASE} w-44 py-1.5 pr-14 pl-7 text-xs sm:w-52`}
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    className={`${ICON_BUTTON_BASE} ${ICON_BUTTON_IDLE} absolute top-1/2 right-1 -translate-y-1/2 p-0.5`}
+                    aria-label="清空搜索"
+                    onClick={() => setQuery('')}
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : (
+                  <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] text-zinc-400">
+                    {findShortcut}
+                  </kbd>
+                )}
               </div>
-              <button type="button" aria-pressed={starredOnly} className={`${BUTTON_BASE} ${starredOnly ? BUTTON_ACTIVE : BUTTON_IDLE}`} onClick={() => setStarredOnly(!starredOnly)}>
-                <Star className={`size-3.5 ${starredOnly ? 'fill-amber-400 text-amber-500' : ''}`} />精选
+
+              <button
+                type="button"
+                aria-pressed={starredOnly}
+                className={`${BUTTON_BASE} ${starredOnly ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+                onClick={() => setStarredOnly(!starredOnly)}
+              >
+                <Star className={`size-3.5 ${starredOnly ? 'fill-amber-400 text-amber-500' : ''}`} />
+                精选
               </button>
-              <button type="button" className={PRIMARY} title={`新增资产 (${shortcut(platform, platform === 'darwin' ? '⇧N' : 'Shift+N')})`} onClick={() => captureAsset()}><Plus className="size-4" />新增资产</button>
+
+              <button
+                type="button"
+                aria-expanded={showFilterDrawer}
+                className={`${BUTTON_BASE} ${showFilterDrawer ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+                onClick={() => setFiltersOpen((v) => !v)}
+              >
+                <SlidersHorizontal className="size-3.5" />
+                <span>筛选</span>
+                {activeAdvancedFilterCount > 0 && (
+                  <span className="px-1.5 py-px rounded-full bg-[#225d4e] text-white text-[10px] font-mono">
+                    {activeAdvancedFilterCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className={PRIMARY}
+                title={`新增资产 (${shortcut(platform, platform === 'darwin' ? '⇧N' : 'Shift+N')})`}
+                onClick={() => captureAsset()}
+              >
+                <Plus className="size-4" />
+                新增资产
+              </button>
             </div>
           </div>
 
-          <LibraryFilterBar value={filters} clients={clients} projects={projects} count={visible.length} canReset={canReset}
-            onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))} onReset={() => reset()} />
+          {showFilterDrawer && (
+            <LibraryFilterBar
+              value={filters}
+              clients={clients}
+              projects={projects}
+              count={visible.length}
+              canReset={canReset}
+              onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+              onReset={() => {
+                reset()
+                setFiltersOpen(false)
+              }}
+            />
+          )}
         </header>
 
-        {!hideCapture && (
-          <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-[#225d4e]/5 px-4 py-1.5 text-[11px] text-[#225d4e] dark:bg-emerald-500/12 dark:text-emerald-300 ${DIVIDER}`}>
-            <span className="mr-1 flex-1 basis-44">{shortcut(platform, 'V')} 粘贴截图或链接，也可拖拽文件归档</span>
-            {CAPTURE_TABS.map(({ id, icon: Icon, label }) => (
-              <button type="button" key={id} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-[#225d4e]/10 dark:hover:bg-white/[0.07]" onClick={() => captureAsset(id)}><Icon className="size-3" />{label}</button>
-            ))}
-            <button type="button" className={`${ICON_BUTTON_BASE} ${ICON_BUTTON_IDLE} p-1`} aria-label="关闭快捷录入提示" onClick={() => { localStorage.setItem(HIDE_HINT_KEY, 'true'); setHideCapture(true) }}><X className="size-3.5" /></button>
-          </div>
-        )}
-
-        <div className="@container/library-grid p-4">
+        <div className="@container/library-grid p-5">
           {visible.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 @[580px]/library-grid:grid-cols-2 @[890px]/library-grid:grid-cols-3 @[1240px]/library-grid:grid-cols-4">
               {visible.map((entry) => (

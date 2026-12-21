@@ -1,5 +1,6 @@
 import React from 'react'
 import {
+  ArrowRight,
   Compass,
   Download,
   FileSliders,
@@ -8,6 +9,7 @@ import {
   Layers,
   Loader2,
   Network,
+  RefreshCw,
   Sparkles,
   Square
 } from 'lucide-react'
@@ -25,17 +27,18 @@ interface StrategyLabViewProps {
 }
 
 const SUB_VIEWS: Array<{ key: StrategySubView; label: string; icon: React.ReactNode }> = [
-  { key: 'directions', label: '多方向对比', icon: <Compass className="w-3.5 h-3.5" /> },
+  { key: 'directions', label: '策略方向', icon: <Compass className="w-3.5 h-3.5" /> },
   { key: 'mindmap', label: '思维导图', icon: <Network className="w-3.5 h-3.5" /> },
-  { key: 'moodboard', label: '灵感参考板', icon: <Images className="w-3.5 h-3.5" /> },
-  { key: 'deck', label: 'PPT 提案大纲', icon: <FileSliders className="w-3.5 h-3.5" /> },
-  { key: 'outline', label: '方案大纲', icon: <FileText className="w-3.5 h-3.5" /> }
+  { key: 'moodboard', label: '灵感板', icon: <Images className="w-3.5 h-3.5" /> },
+  { key: 'deck', label: 'PPT 大纲', icon: <FileSliders className="w-3.5 h-3.5" /> },
+  { key: 'outline', label: '文字大纲', icon: <FileText className="w-3.5 h-3.5" /> }
 ]
 
 export const StrategyLabView: React.FC<StrategyLabViewProps> = ({ project, client }) => {
   const {
     strategySubView,
     setStrategySubView,
+    setActiveStage,
     runAgentTask,
     cancelActiveRun,
     isAgentRunning,
@@ -47,13 +50,15 @@ export const StrategyLabView: React.FC<StrategyLabViewProps> = ({ project, clien
   const showLiveBar = Boolean(
     isAgentRunning && (!activeRunMeta || activeRunMeta.projectId === project.id)
   )
+  const hasStrategies = project.strategies.length > 0
+  const hasExecution = project.execution.budgetItems.length > 0
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-[#141518]">
-      {/* macOS Segmented Sub-toolbar */}
-      <div className="px-5 py-2 border-b border-black/[0.07] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-zinc-50/60 dark:bg-[#17181C]">
+    <div className="h-full flex flex-col overflow-hidden bg-[#F7F7F5] dark:bg-[#141518]">
+      {/* Slim Sub-toolbar: View Switcher + One Clear Primary Next Step */}
+      <div className="px-5 py-2 border-b border-black/[0.07] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-white/85 dark:bg-[#17181C]">
         {/* Segmented Control */}
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.055] dark:bg-white/[0.07] border border-black/[0.04] dark:border-white/[0.05]">
+        <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.04] dark:border-white/[0.05]">
           {SUB_VIEWS.map((v) => {
             const active = strategySubView === v.key
             return (
@@ -73,41 +78,70 @@ export const StrategyLabView: React.FC<StrategyLabViewProps> = ({ project, clien
           })}
         </div>
 
-        {/* Action Buttons */}
+        {/* Right Actions: Demote destructive regenerate, highlight true forward CTA */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            disabled={isAgentRunning}
-            onClick={() =>
-              void runAgentTask({ projectId: project.id, capability: 'strategy_research' })
-            }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[12px] font-medium shadow-xs transition-colors whitespace-nowrap"
-          >
-            {isAgentRunning ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            {project.strategies.length > 0 ? '重新生成策略' : '生成多套策略'}
-          </button>
+          {hasStrategies ? (
+            <>
+              <button
+                type="button"
+                disabled={isAgentRunning}
+                onClick={() =>
+                  void runAgentTask({ projectId: project.id, capability: 'strategy_research' })
+                }
+                title="重新生成 3 套策略方向"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#202228] hover:border-black/20 dark:hover:border-white/25 disabled:opacity-45 text-[12px] text-zinc-600 dark:text-zinc-300 transition-colors whitespace-nowrap"
+              >
+                {isAgentRunning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                重新生成
+              </button>
 
-          <button
-            disabled={isAgentRunning}
-            onClick={() =>
-              void runAgentTask({ projectId: project.id, capability: 'execution_plan' })
-            }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#202228] hover:border-[#225d4e] text-[12px] font-medium text-zinc-700 dark:text-zinc-200 whitespace-nowrap"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            拆解报价物料
-          </button>
+              <button
+                type="button"
+                onClick={() => void exportProject('pptx')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#202228] hover:border-black/20 dark:hover:border-white/25 text-[12px] text-zinc-700 dark:text-zinc-200 transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                导出 PPTX
+              </button>
 
-          <button
-            onClick={() => void exportProject('pptx')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#202228] hover:bg-zinc-50 text-[12px] text-zinc-700 dark:text-zinc-200 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            导出 PPTX
-          </button>
+              <button
+                type="button"
+                disabled={isAgentRunning}
+                onClick={() => {
+                  if (hasExecution) {
+                    setActiveStage('execution')
+                  } else {
+                    void runAgentTask({ projectId: project.id, capability: 'execution_plan' })
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[12px] font-medium shadow-xs transition-colors whitespace-nowrap"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{hasExecution ? '进入报价与物料' : '生成报价与物料'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={isAgentRunning}
+              onClick={() =>
+                void runAgentTask({ projectId: project.id, capability: 'strategy_research' })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[12px] font-medium shadow-xs transition-colors whitespace-nowrap"
+            >
+              {isAgentRunning ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              生成多套策略
+            </button>
+          )}
         </div>
       </div>
 
