@@ -1,13 +1,15 @@
-import { useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, Check, ClipboardPaste, ExternalLink, FileUp, FolderOpen, Maximize2, Plus, RefreshCw, Star, Trash2, X } from 'lucide-react'
 import type { LibraryItem } from '@shared/types'
+import { ConfirmAlert } from '../../components/ui/ConfirmAlert'
+import { SaveStateDot } from '../../components/ui/SaveStateDot'
+import { usePresence } from '../../components/ui/usePresence'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { openAssetFile, openAssetSource } from './assetActions'
 import { BrandInput, CategoryField, Field, StringChips } from './AssetFields'
 import { AssetCover, ColorPicker, KindBadge } from './AssetMedia'
 import { imageBytes, notifyError, pastedImage } from './capture'
-import { BUTTON, BUTTON_DANGER, CHIP, DIVIDER, ICON_BUTTON, ICON_BUTTON_BASE, ICON_BUTTON_DANGER, INPUT, PRIMARY, fileManagerLabel, formatAssetTime, shortcut } from './constants'
-import { LibraryDialog } from './LibraryDialog'
+import { BUTTON, BUTTON_ACCENT_OUTLINE, BUTTON_BASE, CHIP, DIVIDER, ICON_BUTTON, ICON_BUTTON_BASE, ICON_BUTTON_DANGER, INPUT, PRIMARY, fileManagerLabel, formatAssetTime, shortcut } from './constants'
 import { assetCovers, httpUrl, type LibraryEntry } from './libraryModel'
 import { ProjectZoneSelect } from './ProjectZoneSelect'
 import { AnchoredPopover, RelationPillPicker } from './RelationPillPicker'
@@ -24,17 +26,50 @@ interface Props {
   onClose: () => void
   onMove: (amount: number) => void
   onViewImage: () => void
+  open?: boolean
+  direction?: number
 }
 
-export function AssetInspector({ entry, inline, promoteBusy, projectMenuRequest, canMove, onPromote, onClose, onMove, onViewImage }: Props) {
+export function AssetInspector({
+  entry,
+  inline,
+  promoteBusy,
+  projectMenuRequest,
+  canMove,
+  onPromote,
+  onClose,
+  onMove,
+  onViewImage,
+  open = true,
+  direction = 1
+}: Props) {
+  const { mounted, visible } = usePresence(open, 200)
   const { item, pending } = entry
+  if (!inline && !mounted) return null
+
+  const switchEnterStyle = {
+    '--ae-enter-x': '0px',
+    '--ae-enter-y': `${direction >= 0 ? 6 : -6}px`
+  } as CSSProperties
+
   return (
     <aside
       aria-label="资产详情"
-      className={`flex h-full flex-col border-l bg-white dark:bg-[#17181B] ${DIVIDER} ${inline ? 'w-[400px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(400px,100%)] motion-safe:animate-[library-inspector-in_150ms_ease-out]'}`}
+      style={
+        inline
+          ? undefined
+          : { transition: 'transform 220ms var(--ease-out-expo), opacity 170ms ease' }
+      }
+      className={`flex h-full flex-col border-l bg-white dark:bg-[#17181B] ${DIVIDER} ${
+        inline
+          ? 'w-[400px] shrink-0'
+          : `absolute inset-y-0 right-0 z-20 w-[min(400px,100%)] shadow-[-12px_0_32px_rgba(0,0,0,0.06)] dark:shadow-[-12px_0_32px_rgba(0,0,0,0.4)] ${
+              visible ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0 pointer-events-none'
+            }`
+      }`}
     >
       {pending ? (
-        <>
+        <div key={entry.key} style={switchEnterStyle} className="ae-enter flex h-full flex-col">
           <InspectorHeader item={item} canMove={canMove} onMove={onMove} onClose={onClose} />
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-2.5 text-xs text-amber-900 dark:text-amber-200">
@@ -52,15 +87,23 @@ export function AssetInspector({ entry, inline, promoteBusy, projectMenuRequest,
             {item.kind !== 'document' && assetCovers(item).length > 0 && <button type="button" className={BUTTON} onClick={onViewImage}>查看大图</button>}
             {httpUrl(item.sourceUrl) && <button type="button" className={BUTTON} onClick={() => void openAssetSource(item.sourceUrl)}>打开来源</button>}
           </footer>
-        </>
-      ) : <EditableInspector key={item.id} item={item} {...{ projectMenuRequest, canMove, onClose, onMove, onViewImage }} />}
+        </div>
+      ) : (
+        <EditableInspector
+          key={item.id}
+          item={item}
+          enterStyle={switchEnterStyle}
+          {...{ projectMenuRequest, canMove, onClose, onMove, onViewImage }}
+        />
+      )}
     </aside>
   )
 }
 
 interface HeaderProps {
   item: LibraryItem
-  saveStatus?: string
+  saveStatus?: 'saved' | 'saving' | 'error'
+  savedAt?: string
   onStar?: () => void
   retry?: () => void
   canMove: boolean
@@ -68,12 +111,18 @@ interface HeaderProps {
   onClose: () => void
 }
 
-function InspectorHeader({ item, saveStatus, onStar, retry, canMove, onMove, onClose }: HeaderProps) {
+function InspectorHeader({ item, saveStatus, savedAt, onStar, retry, canMove, onMove, onClose }: HeaderProps) {
   return (
-    <header className={`flex h-12 shrink-0 items-center gap-1 border-b px-3 ${DIVIDER}`}>
+    <header className={`flex h-12 shrink-0 items-center gap-1.5 border-b px-3 ${DIVIDER}`}>
       <KindBadge kind={item.kind} />
-      <span className="ml-1 flex-1 truncate text-[10.5px] text-zinc-500 dark:text-zinc-400" aria-live="polite">{saveStatus}</span>
-      {retry && <button type="button" className={`${ICON_BUTTON} text-xs`} onClick={retry}>重试</button>}
+      <div className="ml-0.5 flex flex-1 items-center gap-1.5 min-w-0">
+        {saveStatus && <SaveStateDot status={saveStatus} savedAt={savedAt} onRetry={retry} />}
+        {saveStatus === 'error' && retry && (
+          <button type="button" className="text-[11px] font-medium text-rose-600 hover:underline dark:text-rose-400" onClick={retry}>
+            重试
+          </button>
+        )}
+      </div>
       {onStar && <button type="button" className={ICON_BUTTON} title="精选资产" aria-label="精选资产" aria-pressed={item.isStarred} onClick={onStar}><Star className={`size-4 ${item.isStarred ? 'fill-amber-400 text-amber-500' : ''}`} /></button>}
       <button type="button" className={ICON_BUTTON} title="上一项 ↑" aria-label="上一项" disabled={!canMove} onClick={() => onMove(-1)}><ArrowUp className="size-3.5" /></button>
       <button type="button" className={ICON_BUTTON} title="下一项 ↓" aria-label="下一项" disabled={!canMove} onClick={() => onMove(1)}><ArrowDown className="size-3.5" /></button>
@@ -82,8 +131,9 @@ function InspectorHeader({ item, saveStatus, onStar, retry, canMove, onMove, onC
   )
 }
 
-function EditableInspector({ item, canMove, onMove, onClose, onViewImage, projectMenuRequest }: {
+function EditableInspector({ item, enterStyle, canMove, onMove, onClose, onViewImage, projectMenuRequest }: {
   item: LibraryItem
+  enterStyle: CSSProperties
   canMove: boolean
   onMove: (amount: number) => void
   onClose: () => void
@@ -95,7 +145,6 @@ function EditableInspector({ item, canMove, onMove, onClose, onViewImage, projec
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const brands = [...new Set(libraryItems.map(({ brandName }) => brandName).filter(Boolean))].sort()
-  const saveStatus = status === 'saving' ? '保存中…' : status === 'error' ? '保存失败' : `已保存 · ${formatAssetTime(item.updatedAt, true)}`
   const saveOnBlur = () => { void flush() }
   const assetSource = httpUrl(draft.sourceUrl)
   const hasCover = assetCovers(item).length > 0
@@ -117,13 +166,16 @@ function EditableInspector({ item, canMove, onMove, onClose, onViewImage, projec
   }
 
   return (
-    <>
+    <div className="flex h-full flex-col">
       <InspectorHeader
-        item={draft} saveStatus={saveStatus} retry={status === 'error' ? saveOnBlur : undefined}
+        item={draft}
+        saveStatus={status}
+        savedAt={formatAssetTime(item.updatedAt, true)}
+        retry={status === 'error' ? saveOnBlur : undefined}
         onStar={() => edit({ isStarred: !draft.isStarred }, true)}
         {...{ canMove, onMove, onClose }}
       />
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5 selectable">
+      <div style={enterStyle} className="ae-enter min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5 selectable">
         <InspectorMedia item={draft} flush={flush} onViewImage={onViewImage} onColor={(accentGradient) => edit({ accentGradient })} />
 
         <div className="space-y-2.5">
@@ -162,16 +214,19 @@ function EditableInspector({ item, canMove, onMove, onClose, onViewImage, projec
         {draft.kind !== 'document' && hasCover && <button type="button" className={BUTTON} onClick={onViewImage}>查看大图</button>}
         <button type="button" className={`${ICON_BUTTON_BASE} ${ICON_BUTTON_DANGER} ml-auto p-1.5`} title="删除个人资产" aria-label="删除个人资产" onClick={() => setConfirmDelete(true)}><Trash2 className="size-4" /></button>
       </footer>
-      {confirmDelete && (
-        <LibraryDialog title="删除个人资产" onClose={() => { if (!deleting) setConfirmDelete(false) }} busy={deleting}>
-          <p className="px-4 py-4 text-sm leading-relaxed">确定删除「{item.title}」？已引入到各项目的副本会保留，原件和个人资产批注将从资产库删除。</p>
-          <div className={`flex justify-end gap-2 border-t px-4 py-3 ${DIVIDER}`}>
-            <button type="button" className={BUTTON} disabled={deleting} onClick={() => setConfirmDelete(false)}>取消</button>
-            <button type="button" className={BUTTON_DANGER} disabled={deleting} onClick={() => void remove()}>删除资产</button>
-          </div>
-        </LibraryDialog>
-      )}
-    </>
+      <ConfirmAlert
+        open={confirmDelete}
+        title={`删除「${item.title}」？`}
+        description="已引入各项目的副本会保留，原件与批注将从资产库删除。"
+        confirmLabel="删除"
+        cancelLabel="取消"
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setConfirmDelete(false)
+        }}
+        onConfirm={() => void remove()}
+      />
+    </div>
   )
 }
 
@@ -359,7 +414,7 @@ function ProjectMenu({ itemId, initiallyOpen, flush }: { itemId: string; initial
 
   return (
     <div>
-      <button ref={trigger} type="button" className={PRIMARY} aria-expanded={open} onClick={() => { if (!busy) setOpen(!open) }}><Plus className="size-3.5" />引入到项目…</button>
+      <button ref={trigger} type="button" className={`${BUTTON_BASE} ${BUTTON_ACCENT_OUTLINE}`} aria-expanded={open} onClick={() => { if (!busy) setOpen(!open) }}><Plus className="size-3.5" />引入到项目…</button>
       {open && (
         <AnchoredPopover trigger={trigger} width={288} className="space-y-2 p-2.5" busy={busy} onClose={() => setOpen(false)}>
           <div className="max-h-44 space-y-0.5 overflow-y-auto">

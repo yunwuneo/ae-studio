@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
   Download,
   FolderPlus,
-  Loader2,
   MessageSquare,
   Plus,
   Sparkles,
@@ -19,6 +18,9 @@ import type {
   LibraryItem
 } from '@shared/types'
 import { OverflowMenu } from '../../components/ui/OverflowMenu'
+import { SaveStateDot } from '../../components/ui/SaveStateDot'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { shortcut } from '../../components/ui/shortcut'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { AddAssetModal, type CaptureTab } from '../library/AddAssetModal'
 import { ClientAnalysisTab } from './ClientAnalysisTab'
@@ -26,6 +28,7 @@ import { ClientBrandTab } from './ClientBrandTab'
 import { ClientCaseDrawer } from './ClientCaseDrawer'
 import {
   CLIENT_BTN_PRIMARY,
+  CLIENT_BTN_SECONDARY,
   CLIENT_DIVIDER,
   COOPERATION_STATUS_META,
   createEmptyPastCase,
@@ -37,6 +40,8 @@ import { ClientStakeholdersTab } from './ClientStakeholdersTab'
 import { useClientAutosave } from './useClientAutosave'
 
 export type ClientDetailTab = 'brand' | 'stakeholders' | 'cases' | 'references' | 'analysis'
+
+const TAB_ORDER: ClientDetailTab[] = ['brand', 'stakeholders', 'cases', 'references', 'analysis']
 
 interface Props {
   client: ClientProfile
@@ -55,6 +60,7 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
     libraryItems,
     isAgentRunning,
     activeRunMeta,
+    platform,
     deleteClient,
     analyzeClient,
     cancelActiveRun,
@@ -66,7 +72,19 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
 
   const { draft, status, update, flush } = useClientAutosave(client)
   const [activeTab, setActiveTab] = useState<ClientDetailTab>('brand')
+  const [tabDir, setTabDir] = useState<number>(0)
   const [focusInstruction, setFocusInstruction] = useState('')
+  const [autoEditStakeholderId, setAutoEditStakeholderId] = useState<string | null>(null)
+  const [flashedCaseId, setFlashedCaseId] = useState<string | null>(null)
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const scrollPositionsRef = useRef<Record<ClientDetailTab, number>>({
+    brand: 0,
+    stakeholders: 0,
+    cases: 0,
+    references: 0,
+    analysis: 0
+  })
 
   // Past Case SlideOver Drawer state
   const [editingCase, setEditingCase] = useState<ClientPastCase | null>(null)
@@ -79,6 +97,27 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
     initialUrl?: string
     attachToCase?: boolean
   } | null>(null)
+
+  const switchTab = useCallback(
+    (next: ClientDetailTab): void => {
+      if (next === activeTab) return
+      if (scrollContainerRef.current) {
+        scrollPositionsRef.current[activeTab] = scrollContainerRef.current.scrollTop
+      }
+      const prevIdx = TAB_ORDER.indexOf(activeTab)
+      const nextIdx = TAB_ORDER.indexOf(next)
+      setTabDir(nextIdx > prevIdx ? 8 : -8)
+      setActiveTab(next)
+    },
+    [activeTab]
+  )
+
+  // Restore saved scroll offset when returning to a tab
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    el.scrollTop = scrollPositionsRef.current[activeTab] || 0
+  }, [activeTab])
 
   const clientProjects = useMemo(
     () => projects.filter((p) => p.clientId === draft.id),
@@ -119,15 +158,16 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
   }
 
   const handleAddStakeholder = (): void => {
+    const newId = `st-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
     update(
       (prev) => ({
         ...prev,
         stakeholders: [
           ...prev.stakeholders,
           {
-            id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            name: '新决策人',
-            role: '职务',
+            id: newId,
+            name: '',
+            role: '',
             decisionPower: 'key_influencer',
             contactInfo: '',
             aestheticPref: '',
@@ -139,6 +179,7 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
       }),
       true
     )
+    setAutoEditStakeholderId(newId)
   }
 
   const handleOpenNewCase = (ownership: ClientCaseOwnership = 'external'): void => {
@@ -157,6 +198,7 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
   }
 
   const handleSaveCase = (entry: ClientPastCase): void => {
+    const wasNew = editingCaseIsNew
     update((prev) => {
       const exists = prev.pastCases.some((c) => c.id === entry.id)
       return {
@@ -167,10 +209,21 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
       }
     }, true)
     setEditingCase(null)
-    notify(editingCaseIsNew ? `已录入过往案例「${entry.title}」` : `已更新案例「${entry.title}」`, 'success')
+    if (wasNew) {
+      setFlashedCaseId(entry.id)
+      window.setTimeout(() => {
+        setFlashedCaseId((cur) => (cur === entry.id ? null : cur))
+      }, 1100)
+    }
+    notify(wasNew ? `已录入过往案例「${entry.title}」` : `已更新案例「${entry.title}」`, 'success')
   }
 
   const handleDeleteCase = (caseId: string): void => {
+    const clientId = draft.id
+    const target = draft.pastCases.find((c) => c.id === caseId)
+    const targetIndex = draft.pastCases.findIndex((c) => c.id === caseId)
+    if (!target) return
+    const snapshot = structuredClone(target)
     update(
       (prev) => ({
         ...prev,
@@ -179,7 +232,22 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
       true
     )
     if (editingCase?.id === caseId) setEditingCase(null)
-    notify('已删除过往案例', 'info')
+    notify(`已删除案例「${target.title || '未命名'}」`, 'info', {
+      label: '撤销',
+      onClick: () => {
+        const store = useWorkspaceStore.getState()
+        const cur = store.clients.find((c) => c.id === clientId)
+        if (!cur || cur.pastCases.some((c) => c.id === snapshot.id)) return
+        const next = [...cur.pastCases]
+        const insertAt = Math.min(Math.max(0, targetIndex), next.length)
+        next.splice(insertAt, 0, snapshot)
+        void store.saveClient({
+          ...cur,
+          pastCases: next,
+          updatedAt: new Date().toISOString()
+        })
+      }
+    })
   }
 
   const handleRunAnalysis = async (): Promise<void> => {
@@ -206,21 +274,31 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
 
   const statusMeta = COOPERATION_STATUS_META[draft.cooperationStatus]
 
-  const tabs: Array<{ id: ClientDetailTab; label: string; count?: number; hasDot?: boolean }> = [
-    { id: 'brand', label: '品牌档案' },
-    {
-      id: 'stakeholders',
-      label: '决策与红线',
-      count: draft.stakeholders.length + draft.redlines.length
-    },
-    { id: 'cases', label: '过往案例', count: draft.pastCases.length },
-    {
-      id: 'references',
-      label: '参考与资产',
-      count: clientAssets.length + draft.referenceLinks.length
-    },
-    { id: 'analysis', label: '全局分析', hasDot: Boolean(draft.brandAnalysis) }
-  ]
+  const tabOptions = useMemo(
+    () => [
+      { value: 'brand' as const, label: '品牌档案' },
+      {
+        value: 'stakeholders' as const,
+        label: '决策与红线',
+        count: draft.stakeholders.length + draft.redlines.length
+      },
+      { value: 'cases' as const, label: '过往案例', count: draft.pastCases.length },
+      {
+        value: 'references' as const,
+        label: '参考与资产',
+        count: clientAssets.length + draft.referenceLinks.length
+      },
+      { value: 'analysis' as const, label: '全局分析', hasDot: Boolean(draft.brandAnalysis) }
+    ],
+    [
+      draft.stakeholders.length,
+      draft.redlines.length,
+      draft.pastCases.length,
+      clientAssets.length,
+      draft.referenceLinks.length,
+      draft.brandAnalysis
+    ]
+  )
 
   // Strictly ONE solid Primary CTA in the viewport depending on active tab
   const renderPrimaryCta = (): React.ReactNode => {
@@ -266,7 +344,7 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => void cancelActiveRun()}
-            className="h-7 px-3 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
+            className={`${CLIENT_BTN_SECONDARY} h-7 py-0 shrink-0 text-rose-600 dark:text-rose-400 border-rose-500/30 dark:border-rose-400/30`}
           >
             <Square className="w-2.5 h-2.5 fill-current" />
             中止分析
@@ -304,13 +382,13 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
       <div
         className={`h-11 shrink-0 px-4 border-b ${CLIENT_DIVIDER} bg-white/90 dark:bg-[#141518] flex items-center justify-between gap-3`}
       >
-        {/* Left: Back + Quick Client Switcher + Save Status */}
+        {/* Left: Back + Quick Client Switcher + Always-visible SaveStateDot */}
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => void handleBack()}
             title="返回全部客户"
-            className="h-7 px-2 rounded-md inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors shrink-0"
+            className="ae-press h-7 px-2 rounded-md inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">全部客户</span>
@@ -324,7 +402,7 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
               aria-label="切换客户档案"
               value={draft.id}
               onChange={(e) => void handleSwitchClient(e.target.value)}
-              className="max-w-[190px] bg-transparent text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 outline-none truncate cursor-pointer hover:text-[#225d4e] dark:hover:text-emerald-300"
+              className="max-w-[190px] rounded bg-transparent text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 outline-none focus-visible:ring-1 focus-visible:ring-[#225d4e]/55 dark:focus-visible:ring-emerald-400/55 truncate cursor-pointer hover:text-[#225d4e] dark:hover:text-emerald-300"
             >
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -332,58 +410,24 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
                 </option>
               ))}
             </select>
+            <SaveStateDot
+              status={status}
+              savedAt={formatShortTime(client.updatedAt)}
+              onRetry={() => void flush(true)}
+              className="ml-0.5"
+            />
           </div>
-
-          <span className="hidden 2xl:inline-flex items-center gap-1 text-[11px] text-zinc-400 tabular-nums shrink-0 ml-1">
-            {status === 'saving' ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin" />
-                保存中…
-              </>
-            ) : status === 'error' ? (
-              <button
-                type="button"
-                onClick={() => void flush(true)}
-                className="text-rose-500 hover:underline"
-              >
-                保存失败，点击重试
-              </button>
-            ) : status === 'dirty' ? (
-              '待保存…'
-            ) : (
-              <>
-                <Check className="w-3 h-3 text-[#225d4e] dark:text-emerald-400" />
-                已保存 {formatShortTime(client.updatedAt)}
-              </>
-            )}
-          </span>
         </div>
 
         {/* Center: 5-Tab Segmented Control */}
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] text-[12px] shrink-0 overflow-x-auto">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.count !== undefined && (
-                  <span className="text-[11px] tabular-nums opacity-60">{tab.count}</span>
-                )}
-                {tab.hasDot && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#225d4e] dark:bg-emerald-400" />
-                )}
-              </button>
-            )
-          })}
+        <div className="shrink-0 overflow-x-auto max-w-full">
+          <SegmentedControl<ClientDetailTab>
+            ariaLabel="客户档案工作台分区"
+            hideCountsBelowXl
+            value={activeTab}
+            onChange={switchTab}
+            options={tabOptions}
+          />
         </div>
 
         {/* Right: Single Primary CTA + Overflow Menu */}
@@ -406,15 +450,19 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
                   )
                 }
               },
-              {
-                id: 'new-project',
-                label: '为该客户新建项目',
-                icon: <FolderPlus className="w-3.5 h-3.5" />,
-                onSelect: () => handleStartProject()
-              },
+              ...(activeTab !== 'brand'
+                ? [
+                    {
+                      id: 'new-project',
+                      label: '为该客户新建项目',
+                      icon: <FolderPlus className="w-3.5 h-3.5" />,
+                      onSelect: () => handleStartProject()
+                    }
+                  ]
+                : []),
               {
                 id: 'save-now',
-                label: '立即保存 (⌘S)',
+                label: `立即保存 (${shortcut(platform, 'S')})`,
                 icon: <Check className="w-3.5 h-3.5" />,
                 onSelect: () => void flush(true)
               },
@@ -429,14 +477,13 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
               {
                 id: 'delete',
                 label: '删除客户档案',
+                confirmLabel: '再点一次确认删除',
                 icon: <Trash2 className="w-3.5 h-3.5" />,
                 danger: true,
                 dividerBefore: true,
                 onSelect: () => {
-                  if (window.confirm(`确定删除客户「${draft.name}」吗？其全部过往案例将一并删除。`)) {
-                    onBack()
-                    void deleteClient(draft.id)
-                  }
+                  onBack()
+                  void deleteClient(draft.id)
                 }
               }
             ]}
@@ -445,59 +492,72 @@ export const ClientDetailWorkspace: React.FC<Props> = ({
       </div>
 
       {/* Locally Scrolling Full-Page Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
-        {activeTab === 'brand' && (
-          <ClientBrandTab
-            draft={draft}
-            projects={clientProjects}
-            onUpdate={update}
-            onOpenNewProject={() => handleStartProject()}
-          />
-        )}
+      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto">
+        <div
+          key={activeTab}
+          style={
+            tabDir !== 0
+              ? ({ '--ae-enter-x': `${tabDir}px`, '--ae-enter-y': '0px' } as React.CSSProperties)
+              : undefined
+          }
+          className="ae-enter"
+        >
+          {activeTab === 'brand' && (
+            <ClientBrandTab
+              draft={draft}
+              projects={clientProjects}
+              onUpdate={update}
+              onOpenNewProject={() => handleStartProject()}
+            />
+          )}
 
-        {activeTab === 'stakeholders' && (
-          <ClientStakeholdersTab
-            draft={draft}
-            onUpdate={update}
-            onAddStakeholder={handleAddStakeholder}
-          />
-        )}
+          {activeTab === 'stakeholders' && (
+            <ClientStakeholdersTab
+              draft={draft}
+              onUpdate={update}
+              autoEditStakeholderId={autoEditStakeholderId}
+              onAutoEditHandled={() => setAutoEditStakeholderId(null)}
+            />
+          )}
 
-        {activeTab === 'cases' && (
-          <ClientPastCasesTab
-            draft={draft}
-            clientProjects={clientProjects}
-            clientAssets={clientAssets}
-            onOpenNewCase={handleOpenNewCase}
-            onEditCase={handleEditCase}
-            onDeleteCase={handleDeleteCase}
-            onArchiveProjectAsCase={handleArchiveProjectAsCase}
-            onGoToAnalysis={() => setActiveTab('analysis')}
-          />
-        )}
+          {activeTab === 'cases' && (
+            <ClientPastCasesTab
+              draft={draft}
+              clientProjects={clientProjects}
+              clientAssets={clientAssets}
+              flashedCaseId={flashedCaseId}
+              onOpenNewCase={handleOpenNewCase}
+              onEditCase={handleEditCase}
+              onDeleteCase={handleDeleteCase}
+              onArchiveProjectAsCase={handleArchiveProjectAsCase}
+              onGoToAnalysis={() => switchTab('analysis')}
+            />
+          )}
 
-        {activeTab === 'references' && (
-          <ClientReferencesTab
-            draft={draft}
-            clientAssets={clientAssets}
-            allLibraryItems={libraryItems}
-            onUpdate={update}
-            onCaptureAsset={(tab, initialUrl) => setAssetCapture({ tab, initialUrl })}
-          />
-        )}
+          {activeTab === 'references' && (
+            <ClientReferencesTab
+              draft={draft}
+              clientAssets={clientAssets}
+              allLibraryItems={libraryItems}
+              onUpdate={update}
+              onCaptureAsset={(tab, initialUrl) => setAssetCapture({ tab, initialUrl })}
+            />
+          )}
 
-        {activeTab === 'analysis' && (
-          <ClientAnalysisTab
-            draft={draft}
-            clientProjects={clientProjects}
-            clientAssets={clientAssets}
-            focusInstruction={focusInstruction}
-            onFocusInstructionChange={setFocusInstruction}
-            onRunAnalysis={() => void handleRunAnalysis()}
-            onGoToCases={() => setActiveTab('cases')}
-            onStartProjectFromTheme={(preset) => handleStartProject(preset)}
-          />
-        )}
+          {activeTab === 'analysis' && (
+            <ClientAnalysisTab
+              draft={draft}
+              clientProjects={clientProjects}
+              clientAssets={clientAssets}
+              scrollContainerRef={scrollContainerRef}
+              focusInstruction={focusInstruction}
+              onFocusInstructionChange={setFocusInstruction}
+              onRunAnalysis={() => void handleRunAnalysis()}
+              onNavigateTab={switchTab}
+              onStartProjectFromTheme={(preset) => handleStartProject(preset)}
+            />
+          )}
+        </div>
       </div>
 
       {/* Past Case Detail / Editor Drawer */}

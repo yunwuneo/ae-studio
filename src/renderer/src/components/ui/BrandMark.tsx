@@ -4,6 +4,7 @@ interface BrandMarkProps {
   className?: string
   animated?: boolean
   showGuides?: boolean
+  interactive?: boolean
 }
 
 /**
@@ -14,13 +15,14 @@ interface BrandMarkProps {
 export const BrandMark: React.FC<BrandMarkProps> = ({
   className = 'w-8 h-8',
   animated = false,
-  showGuides = false
+  showGuides = false,
+  interactive = false
 }) => {
   return (
     <svg
       viewBox="0 0 64 64"
       fill="none"
-      className={className}
+      className={`${className} ${interactive ? 'group/brand overflow-visible' : ''}`}
       aria-hidden="true"
     >
       {/* Subtle architectural corner registration crosshairs (splash only) */}
@@ -65,20 +67,28 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
       />
 
       {/* Elevated central focal spatial podium in deep pine green */}
-      <path
-        d="M32 19.5L43 25.85L32 32.2L21 25.85L32 19.5Z"
-        className={`fill-[#225d4e] dark:fill-[#4ab394] ${animated ? 'ae-animate-facet' : ''}`}
-      />
+      <g
+        className={
+          interactive
+            ? 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/brand:-translate-y-[2.2px]'
+            : ''
+        }
+      >
+        <path
+          d="M32 19.5L43 25.85L32 32.2L21 25.85L32 19.5Z"
+          className={`fill-[#225d4e] dark:fill-[#4ab394] ${animated ? 'ae-animate-facet' : ''}`}
+        />
 
-      {/* Fine top highlight hairline on podium */}
-      <path
-        d="M21 25.85L32 19.5L43 25.85"
-        pathLength={100}
-        className={`stroke-[#225d4e] dark:stroke-[#5cb89e] ${animated ? 'ae-animate-stroke-inner' : ''}`}
-        strokeWidth="1.25"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+        {/* Fine top highlight hairline on podium */}
+        <path
+          d="M21 25.85L32 19.5L43 25.85"
+          pathLength={100}
+          className={`stroke-[#225d4e] dark:stroke-[#5cb89e] ${animated ? 'ae-animate-stroke-inner' : ''}`}
+          strokeWidth="1.25"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
     </svg>
   )
 }

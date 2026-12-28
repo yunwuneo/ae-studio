@@ -1,4 +1,5 @@
-import React, { useEffect, useState, type ClipboardEvent, type DragEvent } from 'react'
+import React, { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ClipboardPaste,
   ExternalLink,
@@ -20,6 +21,7 @@ import type {
   Project
 } from '@shared/types'
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer'
+import { shortcut } from '../../components/ui/shortcut'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { AssetCover } from '../library/AssetMedia'
 import { imageBytes, notifyError, pastedImage } from '../library/capture'
@@ -60,17 +62,31 @@ export const ClientCaseDrawer: React.FC<Props> = ({
   onDelete,
   onRequestAddAsset
 }) => {
-  const { notify, openLibrary, selectProject } = useWorkspaceStore()
+  const { notify, openLibrary, selectProject, platform } = useWorkspaceStore()
+  const pasteShortcut = shortcut(platform, 'V')
   const [draft, setDraft] = useState<ClientPastCase | null>(null)
   const [fetchingUrl, setFetchingUrl] = useState(false)
   const [uploadingCover, setUploadingCover] = useState(false)
   const [draggingCover, setDraggingCover] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const confirmTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     setDraft(initialCase ? structuredClone(initialCase) : null)
     setPreviewOpen(false)
+    setConfirmDelete(false)
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current)
+      confirmTimerRef.current = null
+    }
   }, [initialCase, open])
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (!newlyLinkedAsset?.id) return
@@ -91,6 +107,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        e.stopPropagation()
         setPreviewOpen(false)
       }
     }
@@ -239,15 +256,28 @@ export const ClientCaseDrawer: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(`确定删除过往案例「${draft.title}」吗？`)) {
-                  onDelete(draft.id)
+                if (!confirmDelete) {
+                  setConfirmDelete(true)
+                  if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current)
+                  confirmTimerRef.current = window.setTimeout(() => {
+                    setConfirmDelete(false)
+                    confirmTimerRef.current = null
+                  }, 3000)
+                  return
                 }
+                setConfirmDelete(false)
+                onDelete(draft.id)
               }}
-              title="删除案例"
-              aria-label="删除案例"
-              className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-rose-500 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              title={confirmDelete ? '再点一次确认删除' : '删除案例'}
+              aria-label={confirmDelete ? '再点一次确认删除案例' : '删除案例'}
+              className={`ae-press h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11.5px] transition-colors ${
+                confirmDelete
+                  ? 'bg-rose-500/[0.12] text-rose-700 dark:text-rose-300 ring-1 ring-inset ring-rose-500/40 font-medium'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-rose-500 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+              }`}
             >
               <Trash2 className="w-3.5 h-3.5" />
+              {confirmDelete && <span>确认删除</span>}
             </button>
           ) : undefined
         }
@@ -299,7 +329,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
                                   : draft.agencyName
                         })
                       }
-                      className={`px-3 py-2 rounded-lg border text-left transition-colors ${
+                      className={`ae-press px-3 py-2 rounded-lg border text-left transition-colors ${
                         active
                           ? 'border-[#225d4e] bg-[#225d4e]/[0.07] dark:border-emerald-400 dark:bg-emerald-500/12'
                           : 'border-black/[0.09] dark:border-white/[0.1] hover:bg-black/[0.025] dark:hover:bg-white/[0.04]'
@@ -308,7 +338,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
                       <div className="text-[12.5px] font-medium text-zinc-900 dark:text-zinc-100">
                         {meta.label}
                       </div>
-                      <div className="text-[10.5px] text-zinc-400 mt-0.5 line-clamp-1">
+                      <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400 mt-0.5 line-clamp-1">
                         {owner === 'ours'
                           ? '我方承接交付'
                           : owner === 'external'
@@ -367,7 +397,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
-                  现场实拍 / 案例主图（支持拖拽或 ⌘V 粘贴截图）
+                  现场实拍 / 案例主图（支持拖拽或 {pasteShortcut} 粘贴截图）
                 </label>
                 <div className="flex items-center gap-1">
                   <button
@@ -434,9 +464,9 @@ export const ClientCaseDrawer: React.FC<Props> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="h-24 flex flex-col items-center justify-center gap-1 text-[12px] text-zinc-400">
+                  <div className="h-24 flex flex-col items-center justify-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400">
                     <ImageIcon className="w-4 h-4 opacity-60" />
-                    <span>拖入案例主图、点击上方上传，或直接 ⌘V 粘贴截图</span>
+                    <span>拖入案例主图、点击上方上传，或直接 {pasteShortcut} 粘贴截图</span>
                   </div>
                 )}
               </div>
@@ -447,6 +477,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
               <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_180px] gap-3">
                 <Field label="案例名称 *">
                   <input
+                    data-autofocus
                     value={draft.title}
                     onChange={(e) => patch({ title: e.target.value })}
                     placeholder="例如：2026 夏季「松林盲盒局」成都太古里快闪"
@@ -536,7 +567,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
                         type="button"
                         onClick={() => patch({ rating: draft.rating === star ? undefined : star })}
                         aria-label={`${star} 星`}
-                        className="p-0.5 text-zinc-300 dark:text-zinc-600 hover:text-amber-500 transition-colors"
+                        className="ae-press p-0.5 text-zinc-300 dark:text-zinc-600 hover:text-amber-500 transition-colors"
                       >
                         <Star
                           className={`w-3.5 h-3.5 ${
@@ -547,7 +578,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
                         />
                       </button>
                     ))}
-                    <span className="ml-auto text-[11px] tabular-nums text-zinc-400">
+                    <span className="ml-auto text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
                       {draft.rating ? `${draft.rating}/5` : '未评'}
                     </span>
                   </div>
@@ -676,7 +707,7 @@ export const ClientCaseDrawer: React.FC<Props> = ({
               </div>
 
               {clientAssets.length === 0 ? (
-                <p className="text-[12px] text-zinc-400">
+                <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
                   该客户暂无关联资产，可点击上方上传结案 PPT、PDF 或现场照片
                 </p>
               ) : (
@@ -723,28 +754,31 @@ export const ClientCaseDrawer: React.FC<Props> = ({
       </SlideOverDrawer>
 
       {/* Simple Lightbox Preview for Case Cover */}
-      {previewOpen && draft?.localAssetUrl && (
-        <div
-          data-modal-overlay
-          className="fixed inset-0 z-[80] bg-black/80 flex items-center justify-center p-6"
-          onClick={() => setPreviewOpen(false)}
-        >
-          <button
-            type="button"
+      {previewOpen &&
+        draft?.localAssetUrl &&
+        createPortal(
+          <div
+            data-modal-overlay
+            className="ae-scrim-in fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-6"
             onClick={() => setPreviewOpen(false)}
-            aria-label="关闭大图"
-            className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
           >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={draft.localAssetUrl}
-            alt={draft.title}
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-[92vw] max-h-[88vh] rounded-lg object-contain"
-          />
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(false)}
+              aria-label="关闭大图"
+              className="ae-press absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={draft.localAssetUrl}
+              alt={draft.title}
+              onClick={(e) => e.stopPropagation()}
+              className="ae-dialog-in max-w-[92vw] max-h-[88vh] rounded-lg object-contain"
+            />
+          </div>,
+          document.body
+        )}
     </>
   )
 }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Plus, X } from 'lucide-react'
-import { CHIP_ACTIVE, CHIP_BASE, ICON_BUTTON_BASE, ICON_BUTTON_IDLE, INPUT, SURFACE } from './constants'
+import { CHIP_ACTIVE, CHIP_BASE, ICON_BUTTON_BASE, ICON_BUTTON_IDLE, INPUT } from './constants'
 
 interface Option {
   id: string
@@ -86,7 +86,8 @@ export function AnchoredPopover({ trigger, width, className, busy = false, onClo
   return createPortal(
     <div
       ref={panel} data-library-popover tabIndex={-1}
-      className={`fixed z-[55] overflow-y-auto rounded-lg shadow-sm outline-none ${SURFACE}`}
+      style={{ animationDuration: '160ms', animationTimingFunction: 'var(--ease-sheet)' }}
+      className="ae-popover ae-popover-in fixed z-[55] overflow-y-auto outline-none"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return
         if (event.key === 'Escape') {

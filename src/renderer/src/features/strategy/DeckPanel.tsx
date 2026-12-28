@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
-import { ArrowDown, ArrowUp, FileSliders, Plus, Trash2 } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { ArrowDown, ArrowUp, Check, FileSliders, Plus, Trash2 } from 'lucide-react'
 import type { DeckSlide, Project } from '@shared/types'
+import { UnderlineTabs } from '../../components/ui/UnderlineTabs'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 interface DeckPanelProps {
@@ -15,6 +16,33 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
 
   const slides = [...project.deckSlides].sort((a, b) => a.orderIndex - b.orderIndex)
   const activeSlide = slides.find((s) => s.id === selectedSlideId) || slides[0] || null
+  const activeSlideIdx = slides.findIndex((s) => s.id === activeSlide?.id)
+
+  // Keynote-style ↑ / ↓ keyboard slide stepping when not editing inputs
+  useEffect(() => {
+    if (slides.length <= 1) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
+      if (
+        document.querySelector(
+          '[data-modal-overlay], [data-library-overlay], [data-slideover-drawer], [data-overflow-menu], [data-model-switcher]'
+        )
+      ) {
+        return
+      }
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === 'ArrowUp' && activeSlideIdx > 0) {
+        e.preventDefault()
+        setSelectedSlideId(slides[activeSlideIdx - 1].id)
+      } else if (e.key === 'ArrowDown' && activeSlideIdx < slides.length - 1) {
+        e.preventDefault()
+        setSelectedSlideId(slides[activeSlideIdx + 1].id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [slides, activeSlideIdx, setSelectedSlideId])
 
   const updateSlide = (slideId: string, patch: Partial<DeckSlide>): void => {
     void updateProject({
@@ -63,7 +91,7 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
 
   if (slides.length === 0) {
     return (
-      <div className="h-full flex flex-col items-center justify-center text-zinc-400 space-y-3">
+      <div className="h-full flex flex-col items-center justify-center text-zinc-500 dark:text-zinc-400 space-y-3">
         <FileSliders className="w-6 h-6 opacity-35" />
         <p className="text-[13px]">暂无 PPT 页面</p>
         <button
@@ -121,13 +149,16 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
                 key={s.id}
                 type="button"
                 onClick={() => setSelectedSlideId(s.id)}
-                className={`w-full text-left px-3.5 py-2.5 transition-colors ${
+                className={`ae-press relative w-full text-left px-3.5 py-2.5 ${
                   isSelected
-                    ? 'bg-black/[0.055] dark:bg-white/[0.08]'
+                    ? 'bg-black/[0.055] dark:bg-white/[0.085]'
                     : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.04]'
                 }`}
               >
-                <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
+                {isSelected && (
+                  <span className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-r-full bg-[#225d4e] dark:bg-emerald-400" />
+                )}
+                <div className="flex items-center justify-between text-[10.5px] text-zinc-500 dark:text-zinc-400">
                   <span
                     className={`font-mono tabular-nums ${
                       isSelected ? 'text-[#225d4e] dark:text-emerald-300 font-semibold' : ''
@@ -183,7 +214,7 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
               <button
                 type="button"
                 onClick={() => handleDelete(activeSlide.id)}
-                className="p-1.5 rounded-md text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10"
+                className="p-1.5 rounded-md text-zinc-500 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10"
                 title="删除此页"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -191,9 +222,10 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
             </div>
           </div>
 
-          {/* Flat Hairline 16:9 Slide Canvas (Zero Shadow) */}
+          {/* Flat Hairline 16:9 Slide Canvas with Crisp Slide Transition */}
           <div
-            className={`aspect-[16/9] max-w-4xl mx-auto rounded-xl border p-8 flex flex-col justify-between overflow-hidden ${
+            key={activeSlide.id}
+            className={`ae-slide-enter aspect-[16/9] max-w-4xl mx-auto rounded-xl border p-8 flex flex-col justify-between overflow-hidden ${
               activeIdx === 0
                 ? 'bg-[#17181B] border-zinc-700 text-white'
                 : 'bg-white dark:bg-[#17181B] border-black/[0.09] dark:border-white/[0.1] text-zinc-900 dark:text-zinc-100'
@@ -210,11 +242,23 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
                 >
                   {String(activeIdx + 1).padStart(2, '0')} · {activeSlide.slideType}
                 </span>
-                <span className="text-zinc-400">{project.name}</span>
+                <span
+                  className={
+                    activeIdx === 0 ? 'text-zinc-400' : 'text-zinc-500 dark:text-zinc-400'
+                  }
+                >
+                  {project.name}
+                </span>
               </div>
               <h2 className="text-[21px] font-semibold leading-snug">{activeSlide.title}</h2>
               {activeSlide.subtitle && (
-                <p className="text-[13px] mt-1 text-zinc-400">{activeSlide.subtitle}</p>
+                <p
+                  className={`text-[13px] mt-1 ${
+                    activeIdx === 0 ? 'text-zinc-300' : 'text-zinc-500 dark:text-zinc-400'
+                  }`}
+                >
+                  {activeSlide.subtitle}
+                </p>
               )}
 
               <div
@@ -271,33 +315,24 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
             </div>
           </div>
 
-          {/* Hairline Tabbed Slide Editor */}
+          {/* Hairline Tabbed Slide Editor with Gliding Underline */}
           <div className="max-w-4xl mx-auto pt-2 space-y-4">
-            <div className="flex items-center gap-5 border-b border-black/[0.07] dark:border-white/[0.08] text-[12px]">
-              {(
-                [
-                  { key: 'content', label: '内容与要点' },
-                  {
-                    key: 'visual',
-                    label: `版式与配图${linkedRefs.length ? ` (${linkedRefs.length})` : ''}`
-                  },
-                  { key: 'notes', label: '口播备注' }
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => setEditorTab(t.key)}
-                  className={`pb-2 -mb-px border-b-2 transition-colors ${
-                    editorTab === t.key
-                      ? 'border-[#225d4e] dark:border-emerald-400 text-zinc-900 dark:text-zinc-100 font-medium'
-                      : 'border-transparent text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            <UnderlineTabs
+              ariaLabel="单页编辑区"
+              value={editorTab}
+              onChange={setEditorTab}
+              options={[
+                { value: 'content', label: '内容与要点' },
+                {
+                  value: 'visual',
+                  label: '版式与配图',
+                  badge: linkedRefs.length > 0 ? linkedRefs.length : undefined
+                },
+                { value: 'notes', label: '口播备注' }
+              ]}
+            />
+
+            <div key={editorTab} className="ae-view-enter">
 
             {editorTab === 'content' && (
               <div className="space-y-3 text-[12.5px]">
@@ -361,10 +396,10 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
                           key={ref.id}
                           type="button"
                           onClick={() => toggleSlideRef(ref.id)}
-                          className={`inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-lg border text-[11.5px] transition-colors ${
+                          className={`ae-press inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-lg border text-[11.5px] ${
                             bound
                               ? 'border-[#225d4e] bg-[#225d4e]/[0.08] text-[#225d4e] dark:text-emerald-300 font-medium'
-                              : 'border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#17181B] text-zinc-600 dark:text-zinc-300'
+                              : 'border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#17181B] text-zinc-600 dark:text-zinc-300 hover:border-black/[0.18] dark:hover:border-white/[0.2]'
                           }`}
                         >
                           {thumb ? (
@@ -377,6 +412,7 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
                             <span className="w-5 h-5 rounded bg-zinc-200 dark:bg-zinc-700 shrink-0" />
                           )}
                           <span className="max-w-[150px] truncate">{ref.title}</span>
+                          {bound && <Check className="w-3 h-3 shrink-0 ae-check-pop" />}
                         </button>
                       )
                     })}
@@ -394,6 +430,7 @@ export const DeckPanel: React.FC<DeckPanelProps> = ({ project }) => {
                 className="w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] text-[12.5px] leading-relaxed outline-none focus:border-[#225d4e]"
               />
             )}
+            </div>
           </div>
         </div>
       )}

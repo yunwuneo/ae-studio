@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { Archive, Bookmark, Plus, Search, SlidersHorizontal, Star, Upload, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
+import { Plus, Search, SlidersHorizontal, Star, Upload, X } from 'lucide-react'
 import type { LibraryImportDefaults, LibraryItem } from '@shared/types'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { usePresence } from '../../components/ui/usePresence'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { AddAssetModal, CAPTURE_TABS, type AddAssetOptions, type CaptureTab } from './AddAssetModal'
 import { AssetCard } from './AssetCard'
@@ -14,7 +16,15 @@ import { saveAssetFields } from './useAssetAutosave'
 
 function overlayOpen(): boolean {
   const { commandPaletteOpen, newProjectModalOpen } = useWorkspaceStore.getState()
-  return commandPaletteOpen || newProjectModalOpen || Boolean(document.querySelector('[data-library-overlay]'))
+  return (
+    commandPaletteOpen ||
+    newProjectModalOpen ||
+    Boolean(
+      document.querySelector(
+        '[data-library-overlay], [data-modal-overlay], [data-model-switcher], [data-overflow-menu]'
+      )
+    )
+  )
 }
 
 export function LibraryView() {
@@ -25,8 +35,13 @@ export function LibraryView() {
   const [filters, setFilters] = useState<LibraryFilters>(DEFAULT_FILTERS)
   const [query, setQuery] = useState('')
   const [starredOnly, setStarredOnly] = useState(false)
+  const [starPopKey, setStarPopKey] = useState(0)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string>()
+  const [lastSelectedEntry, setLastSelectedEntry] = useState<LibraryEntry>()
+  const [moveDirection, setMoveDirection] = useState<1 | -1>(1)
+  const [recentCreatedKey, setRecentCreatedKey] = useState<string>()
+  const recentTimerRef = useRef<number | undefined>(undefined)
   const selectionRef = useRef<string | undefined>(undefined)
   const [projectMenuRequest, setProjectMenuRequest] = useState(0)
   const [capture, setCapture] = useState<AddAssetOptions>()
@@ -39,9 +54,19 @@ export function LibraryView() {
   const search = useRef<HTMLInputElement>(null)
   const dragCounterRef = useRef(0)
   const findShortcut = shortcut(platform, 'F')
+  const pasteShortcut = shortcut(platform, 'V')
   const entries = useMemo(() => libraryEntries(libraryItems, projects), [libraryItems, projects])
   const pendingCount = entries.length - libraryItems.length
   const selected = entries.find(({ key }) => key === selectedKey)
+  const scrimPresence = usePresence(Boolean(selected && !inline), 200)
+
+  useEffect(() => {
+    if (selected) setLastSelectedEntry(selected)
+  }, [selected])
+
+  useEffect(() => () => {
+    window.clearTimeout(recentTimerRef.current)
+  }, [])
 
   const visible = useMemo(() => entries.filter(({ item, pending }) => {
     if (filters.scope === 'library' && pending || filters.scope === 'pending' && !pending) return false
@@ -87,7 +112,8 @@ export function LibraryView() {
     setStarredOnly(false)
   }
 
-  function select(key?: string, addToProject = false): void {
+  function select(key?: string, addToProject = false, dir: 1 | -1 = 1): void {
+    setMoveDirection(dir)
     selectionRef.current = key
     setSelectedKey(key)
     setProjectMenuRequest((current) => addToProject ? current + 1 : 0)
@@ -112,6 +138,9 @@ export function LibraryView() {
       starredOnly && !item.isStarred || !matchesAsset(item, query)
     ) reset()
     select(item.id)
+    setRecentCreatedKey(item.id)
+    window.clearTimeout(recentTimerRef.current)
+    recentTimerRef.current = window.setTimeout(() => setRecentCreatedKey(undefined), 950)
   }
 
   useEffect(() => {
@@ -143,53 +172,56 @@ export function LibraryView() {
     const current = visible.findIndex(({ key }) => key === selectedKey)
     const index = current === -1 ? amount < 0 ? visible.length - 1 : 0 : Math.max(0, Math.min(current + amount, visible.length - 1))
     const key = visible[index].key
-    select(key)
+    select(key, false, amount >= 0 ? 1 : -1)
     if (focusCard) root.current?.querySelector<HTMLElement>(`[data-library-card="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
   }
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || overlayOpen() || document.querySelector('[data-library-popover]')) return
+  const onKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  onKeyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || overlayOpen() || document.querySelector('[data-library-popover]')) return
 
-      if (event.key === 'Escape') {
-        if (selected) {
-          event.preventDefault()
-          const inlineCancel = root.current?.querySelector<HTMLButtonElement>('[data-library-inline-cancel]')
-          if (inlineCancel) inlineCancel.click()
-          else select()
-        } else if (query) {
-          event.preventDefault()
-          setQuery('')
-        }
-        return
+    if (event.key === 'Escape') {
+      if (selected) {
+        event.preventDefault()
+        const inlineCancel = root.current?.querySelector<HTMLButtonElement>('[data-library-inline-cancel]')
+        if (inlineCancel) inlineCancel.click()
+        else select()
+      } else if (query) {
+        event.preventDefault()
+        setQuery('')
       }
+      return
+    }
 
-      const key = event.key.toLowerCase()
-      const modified = event.metaKey || event.ctrlKey
-      if (modified && event.shiftKey && key === 'n') {
+    const key = event.key.toLowerCase()
+    const modified = event.metaKey || event.ctrlKey
+    if (modified && event.shiftKey && key === 'n') {
+      event.preventDefault()
+      captureAsset()
+    } else if ((modified && key === 'f') || (!modified && !event.altKey && key === '/' && !isTyping(event.target))) {
+      event.preventDefault()
+      search.current?.focus()
+      search.current?.select()
+    } else if (!modified && !event.altKey && !isTyping(event.target)) {
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault()
-        captureAsset()
-      } else if ((modified && key === 'f') || (!modified && !event.altKey && key === '/' && !isTyping(event.target))) {
-        event.preventDefault()
-        search.current?.focus()
-        search.current?.select()
-      } else if (!modified && !event.altKey && !isTyping(event.target)) {
-        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        move(event.key === 'ArrowUp' ? -1 : 1, event.target instanceof HTMLElement && event.target.hasAttribute('data-library-card'))
+      } else if (event.code === 'Space' && !(event.target instanceof HTMLElement && event.target.closest('button, a, summary'))) {
+        const activeKey = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-library-card]')?.dataset.libraryCard : undefined
+        const image = images.find(({ key: imageKey }) => imageKey === (activeKey ?? selectedKey))
+        if (image) {
           event.preventDefault()
-          move(event.key === 'ArrowUp' ? -1 : 1, event.target instanceof HTMLElement && event.target.hasAttribute('data-library-card'))
-        } else if (event.code === 'Space' && !(event.target instanceof HTMLElement && event.target.closest('button, a, summary'))) {
-          const activeKey = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-library-card]')?.dataset.libraryCard : undefined
-          const image = images.find(({ key: imageKey }) => imageKey === (activeKey ?? selectedKey))
-          if (image) {
-            event.preventDefault()
-            setLightbox(image.key)
-          }
+          setLightbox(image.key)
         }
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+  }
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKeyHandlerRef.current(event)
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [])
 
   function importDefaults(): LibraryImportDefaults {
     return {
@@ -208,35 +240,38 @@ export function LibraryView() {
     }
   }
 
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || overlayOpen() || isLocalPasteTarget(event.target) || isLocalPasteTarget(document.activeElement)) return
-      const data = event.clipboardData
-      if (!data) return
-      const paths = clipboardFilePaths(data, platform)
-      if (paths.length) {
-        event.preventDefault()
-        void importPaths(paths)
-        return
-      }
-      const file = pastedImage(data)
-      if (file) {
-        event.preventDefault()
-        void imageBytes(file).then((bytes) => importLibraryClipboardImage({ mode: 'bytes', bytes, defaults: importDefaults() })).then((item) => {
-          revealCreated(item)
-          notify('剪贴板图片已收录', 'success')
-        }).catch((error) => notifyError(error, '无法收录剪贴板图片'))
-        return
-      }
-      const url = httpUrl(data.getData('text/plain'))
-      if (url) {
-        event.preventDefault()
-        captureAsset('url', url)
-      }
+  const onPasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
+  onPasteHandlerRef.current = (event: ClipboardEvent) => {
+    if (event.defaultPrevented || overlayOpen() || isLocalPasteTarget(event.target) || isLocalPasteTarget(document.activeElement)) return
+    const data = event.clipboardData
+    if (!data) return
+    const paths = clipboardFilePaths(data, platform)
+    if (paths.length) {
+      event.preventDefault()
+      void importPaths(paths)
+      return
     }
-    window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
-  })
+    const file = pastedImage(data)
+    if (file) {
+      event.preventDefault()
+      void imageBytes(file).then((bytes) => importLibraryClipboardImage({ mode: 'bytes', bytes, defaults: importDefaults() })).then((item) => {
+        revealCreated(item)
+        notify('剪贴板图片已收录', 'success')
+      }).catch((error) => notifyError(error, '无法收录剪贴板图片'))
+      return
+    }
+    const url = httpUrl(data.getData('text/plain'))
+    if (url) {
+      event.preventDefault()
+      captureAsset('url', url)
+    }
+  }
+
+  useEffect(() => {
+    const listener = (event: ClipboardEvent) => onPasteHandlerRef.current(event)
+    window.addEventListener('paste', listener)
+    return () => window.removeEventListener('paste', listener)
+  }, [])
 
   async function promote(entry: LibraryEntry): Promise<void> {
     const pending = entry.pending
@@ -267,6 +302,7 @@ export function LibraryView() {
   }
 
   const showFilterDrawer = filtersOpen || activeAdvancedFilterCount > 0
+  const inspectorEntry = inline ? selected : selected ?? lastSelectedEntry
 
   return (
     <div
@@ -296,45 +332,33 @@ export function LibraryView() {
         {/* Single Sleek Header Bar (eliminates duplicate page title & 3-row filter wall) */}
         <header className={`sticky top-0 z-10 border-b bg-white/85 backdrop-blur-md dark:bg-[#141518]/95 ${DIVIDER}`}>
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2">
-            {/* Left: Clean Scope Switcher */}
+            {/* Left: Spring-gliding Scope SegmentedControl */}
             <div className="flex items-center gap-2 min-w-0">
-              <div className="inline-flex rounded-lg bg-black/[0.045] p-0.5 dark:bg-white/[0.06]" role="group" aria-label="来源范围">
-                {(
-                  [
-                    { key: 'all', label: '全部', count: entries.length },
-                    { key: 'library', label: '个人库', count: libraryItems.length },
-                    { key: 'pending', label: '待沉淀', count: pendingCount }
-                  ] as const
-                ).map(({ key, label, count }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={filters.scope === key}
-                    onClick={() => setFilters((c) => ({ ...c, scope: key }))}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors ${
-                      filters.scope === key
-                        ? 'bg-white font-medium text-zinc-900 dark:bg-[#23252B] dark:text-zinc-100'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    <span className="text-[11px] tabular-nums opacity-60">{count}</span>
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                size="sm"
+                semantics="radio"
+                ariaLabel="来源范围"
+                value={filters.scope}
+                onChange={(scope) => setFilters((c) => ({ ...c, scope }))}
+                options={[
+                  { value: 'all', label: '全部', count: entries.length },
+                  { value: 'library', label: '个人库', count: libraryItems.length },
+                  { value: 'pending', label: '待沉淀', count: pendingCount }
+                ]}
+              />
             </div>
 
-            {/* Right: Search + Star + Collapsible Filter Trigger + Primary CTA */}
+            {/* Right: Expanding Search + Star + Collapsible Filter Trigger + Single Primary CTA */}
             <div className="flex max-w-full flex-wrap items-center gap-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-400" />
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-500 dark:text-zinc-400" />
                 <input
                   ref={search}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   aria-label="搜索资产"
                   placeholder="搜索资产…"
-                  className={`${INPUT_BASE} w-44 py-1.5 pr-14 pl-7 text-xs sm:w-52`}
+                  className={`${INPUT_BASE} w-44 py-1.5 pr-12 pl-7 text-xs transition-[width] duration-200 ease-out sm:w-52 focus:w-64 sm:focus:w-72`}
                 />
                 {query ? (
                   <button
@@ -346,7 +370,7 @@ export function LibraryView() {
                     <X className="size-3.5" />
                   </button>
                 ) : (
-                  <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] text-zinc-400">
+                  <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
                     {findShortcut}
                   </kbd>
                 )}
@@ -356,9 +380,16 @@ export function LibraryView() {
                 type="button"
                 aria-pressed={starredOnly}
                 className={`${BUTTON_BASE} ${starredOnly ? BUTTON_ACTIVE : BUTTON_IDLE}`}
-                onClick={() => setStarredOnly(!starredOnly)}
+                onClick={() => {
+                  const next = !starredOnly
+                  setStarredOnly(next)
+                  if (next) setStarPopKey((k) => k + 1)
+                }}
               >
-                <Star className={`size-3.5 ${starredOnly ? 'fill-amber-400 text-amber-500' : ''}`} />
+                <Star
+                  key={starPopKey}
+                  className={`size-3.5 ${starredOnly ? `fill-amber-400 text-amber-500 ${starPopKey > 0 ? 'ae-star-pop' : ''}` : ''}`}
+                />
                 精选
               </button>
 
@@ -371,7 +402,7 @@ export function LibraryView() {
                 <SlidersHorizontal className="size-3.5" />
                 <span>筛选</span>
                 {activeAdvancedFilterCount > 0 && (
-                  <span className="px-1.5 py-px rounded-full bg-[#225d4e] text-white text-[10px] font-mono">
+                  <span className="px-1.5 py-px rounded-full bg-[#225d4e]/12 text-[#225d4e] dark:bg-emerald-500/18 dark:text-emerald-300 text-[10px] font-mono tabular-nums">
                     {activeAdvancedFilterCount}
                   </span>
                 )}
@@ -389,38 +420,59 @@ export function LibraryView() {
             </div>
           </div>
 
-          {showFilterDrawer && (
-            <LibraryFilterBar
-              value={filters}
-              clients={clients}
-              projects={projects}
-              count={visible.length}
-              canReset={canReset}
-              onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
-              onReset={() => {
-                reset()
-                setFiltersOpen(false)
-              }}
-            />
-          )}
+          <div
+            className="ae-collapse"
+            data-open={showFilterDrawer ? 'true' : 'false'}
+            aria-hidden={!showFilterDrawer}
+            inert={!showFilterDrawer}
+          >
+            <div>
+              <LibraryFilterBar
+                value={filters}
+                clients={clients}
+                projects={projects}
+                count={visible.length}
+                canReset={canReset}
+                onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+                onReset={() => {
+                  reset()
+                  setFiltersOpen(false)
+                }}
+              />
+            </div>
+          </div>
         </header>
 
         <div className="@container/library-grid p-5">
           {visible.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 @[580px]/library-grid:grid-cols-2 @[890px]/library-grid:grid-cols-3 @[1240px]/library-grid:grid-cols-4">
-              {visible.map((entry) => (
-                <AssetCard
-                  key={entry.key} entry={entry} selected={entry.key === selectedKey} promoting={promoting.includes(entry.key)}
-                  clients={clients} projects={projects} onSelect={() => select(entry.key)} onImage={() => setLightbox(entry.key)}
-                  onAddToProject={() => select(entry.key, true)} onPromote={() => void promote(entry)}
-                  onStar={() => void saveAssetFields(entry.item.id, { isStarred: !entry.item.isStarred }).catch((error) => notifyError(error, '无法修改精选状态'))}
-                />
-              ))}
+              {visible.map((entry, index) => {
+                const stagger = index < 16
+                return (
+                  <AssetCard
+                    key={entry.key}
+                    entry={entry}
+                    selected={entry.key === selectedKey}
+                    highlighted={entry.key === recentCreatedKey}
+                    promoting={promoting.includes(entry.key)}
+                    clients={clients}
+                    projects={projects}
+                    onSelect={() => select(entry.key)}
+                    onImage={() => setLightbox(entry.key)}
+                    onAddToProject={() => select(entry.key, true)}
+                    onPromote={() => void promote(entry)}
+                    onStar={() => void saveAssetFields(entry.item.id, { isStarred: !entry.item.isStarred }).catch((error) => notifyError(error, '无法修改精选状态'))}
+                    className={stagger ? 'ae-enter' : ''}
+                    style={stagger ? ({ '--i': Math.min(index, 15) } as CSSProperties) : undefined}
+                  />
+                )
+              })}
             </div>
           ) : (
             <EmptyLibrary
               mode={starredOnly ? 'starred' : !entries.length ? 'empty' :
                 filters.scope === 'library' && !libraryItems.length && !!pendingCount ? 'pending' : 'filtered'}
+              pasteShortcut={pasteShortcut}
               onCapture={captureAsset} onPending={() => reset({ scope: 'pending' })}
               onReset={() => reset()} onClearStar={() => setStarredOnly(false)}
             />
@@ -428,12 +480,29 @@ export function LibraryView() {
         </div>
       </div>
 
-      {selected && !inline && <button type="button" className="absolute inset-0 z-[15] bg-black/25" aria-label="关闭资产详情" onClick={() => select()} />}
-      {selected && (
+      {!inline && scrimPresence.mounted && (
+        <button
+          type="button"
+          className={`absolute inset-0 z-[15] bg-black/25 transition-opacity duration-200 ease-out ${
+            scrimPresence.visible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+          aria-label="关闭资产详情"
+          onClick={() => select()}
+        />
+      )}
+      {inspectorEntry && (inline ? Boolean(selected) : true) && (
         <AssetInspector
-          entry={selected} inline={inline} promoteBusy={promoting.includes(selected.key)}
-          projectMenuRequest={projectMenuRequest} canMove={visible.length > 1 || (visible.length > 0 && !visible.some(({ key }) => selectedKey === key))}
-          onPromote={() => void promote(selected)} onClose={() => select()} onMove={move} onViewImage={() => setLightbox(selected.key)}
+          entry={inspectorEntry}
+          inline={inline}
+          open={Boolean(selected)}
+          direction={moveDirection}
+          promoteBusy={promoting.includes(inspectorEntry.key)}
+          projectMenuRequest={projectMenuRequest}
+          canMove={visible.length > 1 || (visible.length > 0 && !visible.some(({ key }) => selectedKey === key))}
+          onPromote={() => void promote(inspectorEntry)}
+          onClose={() => select()}
+          onMove={move}
+          onViewImage={() => setLightbox(inspectorEntry.key)}
         />
       )}
 
@@ -451,14 +520,69 @@ export function LibraryView() {
   )
 }
 
-function EmptyLibrary({ mode, onCapture, onPending, onReset, onClearStar }: {
+function EmptyLibraryFrames() {
+  return (
+    <svg
+      width="124"
+      height="64"
+      viewBox="0 0 124 64"
+      fill="none"
+      aria-hidden="true"
+      className="mb-2 text-zinc-400/70 dark:text-zinc-500/70"
+    >
+      <rect
+        x="8"
+        y="14"
+        width="34"
+        height="40"
+        rx="4"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeDasharray="3 3"
+        transform="rotate(-6 8 14)"
+      />
+      <rect
+        x="80"
+        y="11"
+        width="34"
+        height="40"
+        rx="4"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeDasharray="3 3"
+        transform="rotate(6 80 11)"
+      />
+      <rect
+        x="42"
+        y="6"
+        width="40"
+        height="48"
+        rx="5"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeDasharray="3.5 3"
+      />
+      <circle cx="54" cy="21" r="3" stroke="currentColor" strokeWidth="1" opacity="0.7" />
+      <path
+        d="M47 42L56 32L63 39L68 34L77 44"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.7"
+      />
+    </svg>
+  )
+}
+
+function EmptyLibrary({ mode, pasteShortcut, onCapture, onPending, onReset, onClearStar }: {
   mode: 'empty' | 'starred' | 'pending' | 'filtered'
+  pasteShortcut: string
   onCapture: (tab: CaptureTab) => void
   onPending: () => void
   onReset: () => void
   onClearStar: () => void
 }) {
-  const Icon = mode === 'starred' ? Star : mode === 'pending' ? Archive : mode === 'filtered' ? Search : Bookmark
   const content = {
     empty: ['收录第一条资产', '从网页、本地文件、剪贴板或一条文字灵感开始。'],
     starred: ['没有符合条件的精选资产', '用星标将值得反复参考的资产加入精选。'],
@@ -466,10 +590,13 @@ function EmptyLibrary({ mode, onCapture, onPending, onReset, onClearStar }: {
     filtered: ['没有符合条件的资产', '调整搜索词或重置筛选。']
   }[mode]
   return (
-    <div className="mx-auto flex max-w-lg flex-col items-center gap-2 px-4 py-14 text-center">
-      <span className="mb-1 grid size-12 place-items-center rounded-xl bg-[#225d4e]/10 dark:bg-emerald-500/15 text-[#225d4e] dark:text-emerald-300"><Icon className="size-5" /></span>
-      <h2 className="text-sm font-semibold">{content[0]}</h2>
+    <div className="mx-auto flex max-w-lg flex-col items-center gap-2 px-4 py-16 text-center">
+      <EmptyLibraryFrames />
+      <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{content[0]}</h2>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{content[1]}</p>
+      <p className="mt-0.5 text-[11.5px] font-mono text-zinc-500 dark:text-zinc-400">
+        {pasteShortcut} 直接粘贴截图或链接 · 拖入文件即归档
+      </p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         {mode === 'empty' && CAPTURE_TABS.map(({ id, icon: EntryIcon, label }) => (
           <button type="button" className={BUTTON} key={id} onClick={() => onCapture(id)}><EntryIcon className="size-3.5" />{label}</button>

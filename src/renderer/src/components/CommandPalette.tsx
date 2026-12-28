@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Bookmark,
   Briefcase,
   Building2,
   Compass,
+  CornerDownLeft,
   Download,
   MessageSquare,
   Plus,
@@ -12,6 +14,9 @@ import {
   Sparkles
 } from 'lucide-react'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
+import { useFocusTrap } from './ui/motion'
+import { shortcut } from './ui/shortcut'
+import { usePresence } from './ui/usePresence'
 
 interface CommandItem {
   id: string
@@ -24,6 +29,7 @@ interface CommandItem {
 
 export const CommandPalette: React.FC = () => {
   const {
+    platform,
     commandPaletteOpen,
     setCommandPaletteOpen,
     projects,
@@ -40,8 +46,15 @@ export const CommandPalette: React.FC = () => {
     exportProject
   } = useWorkspaceStore()
 
+  const { mounted, visible } = usePresence(commandPaletteOpen, 160)
   const [query, setQuery] = useState('')
   const [selectedIdx, setSelectedIdx] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useFocusTrap(panelRef, commandPaletteOpen)
 
   const commands = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
@@ -49,7 +62,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-agent-home',
         group: '工作空间',
         label: '返回 Agent 对话',
-        hint: '⌘0',
+        hint: shortcut(platform, '0'),
         icon: <MessageSquare className="w-3.5 h-3.5" />,
         action: () => setNavSection('agent')
       },
@@ -64,7 +77,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-new-project',
         group: '快速操作',
         label: '新建活动项目',
-        hint: '⌘N',
+        hint: shortcut(platform, 'N'),
         icon: <Plus className="w-3.5 h-3.5" />,
         action: () => setNewProjectModalOpen(true)
       },
@@ -93,7 +106,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-settings',
         group: '工作空间',
         label: 'AI 路由与设置',
-        hint: '⌘,',
+        hint: shortcut(platform, ','),
         icon: <Settings className="w-3.5 h-3.5" />,
         action: () => setNavSection('settings')
       },
@@ -178,6 +191,7 @@ export const CommandPalette: React.FC = () => {
     clients,
     exportProject,
     openClient,
+    platform,
     projects,
     reopenOnboarding,
     runAgentTask,
@@ -192,22 +206,65 @@ export const CommandPalette: React.FC = () => {
     const q = query.trim().toLowerCase()
     if (!q) return commands
     return commands.filter(
-      (c) => c.label.toLowerCase().includes(q) || c.group.toLowerCase().includes(q)
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.group.toLowerCase().includes(q) ||
+        (c.hint?.toLowerCase().includes(q) ?? false)
     )
   }, [commands, query])
 
+  const grouped = useMemo(() => {
+    const groups: Array<{ name: string; items: Array<{ item: CommandItem; flatIdx: number }> }> = []
+    const map = new Map<string, Array<{ item: CommandItem; flatIdx: number }>>()
+    filtered.forEach((item, flatIdx) => {
+      let arr = map.get(item.group)
+      if (!arr) {
+        arr = []
+        map.set(item.group, arr)
+        groups.push({ name: item.group, items: arr })
+      }
+      arr.push({ item, flatIdx })
+    })
+    return groups
+  }, [filtered])
+
   useEffect(() => {
     setSelectedIdx(0)
+    if (commandPaletteOpen) {
+      requestAnimationFrame(() => inputRef.current?.focus())
+    }
   }, [query, commandPaletteOpen])
 
   useEffect(() => {
     if (!commandPaletteOpen) return
+    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${selectedIdx}"]`)
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [selectedIdx, commandPaletteOpen])
+
+  useEffect(() => {
+    if (!commandPaletteOpen) return
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.isComposing || e.defaultPrevented) return
+      if (
+        document.querySelector('[data-library-overlay]') ||
+        document.querySelector('[data-model-switcher]') ||
+        document.querySelector('[data-overflow-menu]')
+      ) {
+        return
+      }
+      const overlayEl = overlayRef.current
+      if (overlayEl) {
+        const overlays = Array.from(document.querySelectorAll('[data-modal-overlay]'))
+        const myIdx = overlays.indexOf(overlayEl)
+        if (myIdx !== -1 && myIdx < overlays.length - 1) return
+      }
+
       if (e.key === 'Escape') {
+        e.preventDefault()
         setCommandPaletteOpen(false)
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
-        setSelectedIdx((i) => Math.min(filtered.length - 1, i + 1))
+        setSelectedIdx((i) => Math.max(0, Math.min(filtered.length - 1, i + 1)))
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
         setSelectedIdx((i) => Math.max(0, i - 1))
@@ -222,69 +279,122 @@ export const CommandPalette: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [commandPaletteOpen, filtered, selectedIdx, setCommandPaletteOpen])
 
-  if (!commandPaletteOpen) return null
+  if (!mounted) return null
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] bg-black/25"
+      ref={overlayRef}
+      data-modal-overlay={commandPaletteOpen ? '' : undefined}
+      style={{
+        transition: visible ? 'opacity 200ms ease-out' : 'opacity 150ms ease-in'
+      }}
+      className={`fixed inset-0 z-[55] flex items-start justify-center pt-[13vh] px-4 bg-black/[0.14] dark:bg-black/[0.40] ${
+        visible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+      }`}
       onMouseDown={() => setCommandPaletteOpen(false)}
     >
       <div
-        className="w-[540px] max-w-[90vw] rounded-xl bg-white dark:bg-[#191B1F] shadow-sm border border-black/[0.1] dark:border-white/[0.12] overflow-hidden"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="命令面板"
+        style={{
+          borderRadius: '16px',
+          transition: visible
+            ? 'transform 280ms var(--ease-sheet), opacity 160ms ease-out'
+            : 'transform 150ms var(--ease-exit), opacity 140ms ease-in'
+        }}
+        className={`ae-sheet w-[560px] max-w-[92vw] overflow-hidden text-zinc-900 dark:text-zinc-100 outline-none ${
+          visible
+            ? 'opacity-100 translate-y-0 scale-100'
+            : 'opacity-0 -translate-y-1.5 scale-[0.975]'
+        }`}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08]">
-          <Search className="w-4 h-4 text-zinc-400" />
+        <div className="flex h-[52px] items-center gap-3 px-4">
+          <Search className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
           <input
+            ref={inputRef}
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索项目、视图或指令…"
-            className="flex-1 bg-transparent outline-none text-[13.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
+            placeholder="搜索项目、客户、视图或指令…"
+            className="flex-1 bg-transparent outline-none text-[15px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
           />
-          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] text-zinc-400">
+          <kbd className="text-[10.5px] font-mono px-1.5 py-[3px] rounded-[5px] bg-black/[0.05] dark:bg-white/[0.08] text-zinc-400 dark:text-zinc-500 shrink-0">
             ESC
           </kbd>
         </div>
 
-        <div className="max-h-[340px] overflow-y-auto p-1.5 space-y-0.5">
+        {filtered.length > 0 && (
+          <div className="mx-3 h-px bg-[var(--ae-sheet-hairline)]" />
+        )}
+
+        <div ref={listRef} className="max-h-[360px] overflow-y-auto overscroll-contain p-1.5 space-y-2">
           {filtered.length === 0 ? (
-            <div className="py-10 text-center text-[12.5px] text-zinc-400">无匹配结果</div>
+            <div className="py-12 text-center text-[12.5px] text-zinc-500 dark:text-zinc-400">
+              未找到与「{query}」匹配的指令或记录
+            </div>
           ) : (
-            filtered.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                onMouseEnter={() => setSelectedIdx(idx)}
-                onClick={() => {
-                  item.action()
-                  setCommandPaletteOpen(false)
-                  setQuery('')
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[12.5px] transition-colors ${
-                  idx === selectedIdx
-                    ? 'bg-[#225d4e] text-white'
-                    : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={idx === selectedIdx ? 'text-emerald-200' : 'text-zinc-400'}>
-                    {item.icon}
-                  </span>
-                  <span className="truncate">{item.label}</span>
-                </span>
-                <span
-                  className={`text-[11px] font-mono shrink-0 ml-3 ${
-                    idx === selectedIdx ? 'text-emerald-200' : 'text-zinc-400'
-                  }`}
-                >
-                  {item.hint || item.group}
-                </span>
-              </button>
+            grouped.map((group) => (
+              <div key={group.name} className="space-y-0.5">
+                <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-medium text-zinc-400 dark:text-zinc-500">
+                  {group.name}
+                </div>
+                {group.items.map(({ item, flatIdx }) => {
+                  const selected = flatIdx === selectedIdx
+                  return (
+                    <button
+                      key={item.id}
+                      data-cmd-idx={flatIdx}
+                      type="button"
+                      onMouseEnter={() => setSelectedIdx(flatIdx)}
+                      onClick={() => {
+                        item.action()
+                        setCommandPaletteOpen(false)
+                        setQuery('')
+                      }}
+                      className={`ae-press w-full flex items-center justify-between px-2.5 py-2 rounded-[9px] text-[13px] ${
+                        selected
+                          ? 'bg-black/[0.055] dark:bg-white/[0.08] text-zinc-900 dark:text-zinc-50'
+                          : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`shrink-0 transition-colors duration-150 ${
+                            selected
+                              ? 'text-[var(--ae-meter-fill)]'
+                              : 'text-zinc-400 dark:text-zinc-500'
+                          }`}
+                        >
+                          {item.icon}
+                        </span>
+                        <span className="truncate font-medium">{item.label}</span>
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums shrink-0 ml-3 inline-flex items-center gap-1.5 text-zinc-400 dark:text-zinc-500">
+                        {item.hint && <span>{item.hint}</span>}
+                        {selected && <CornerDownLeft className="w-3 h-3 opacity-80" />}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             ))
           )}
         </div>
+
+        {/* Quiet keyboard legend footer */}
+        <div className="px-4 pb-2.5 pt-1 flex items-center justify-between text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums">
+          <div className="flex items-center gap-3">
+            <span>↑↓ 选择</span>
+            <span>↵ 执行</span>
+            <span>ESC 关闭</span>
+          </div>
+          <span>{filtered.length} 项</span>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

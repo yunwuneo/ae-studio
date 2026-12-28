@@ -35,6 +35,8 @@ export type NavSection =
   | 'settings'
   | 'project-workspace'
 
+export type ProjectWorkspaceStage = 'overview' | ProjectStage
+
 export interface ToastItem {
   id: string
   message: string
@@ -284,7 +286,7 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   libraryNavContext: LibraryNavContext | null
   selectedClientId: string | null
   activeProjectId: string | null
-  activeStage: ProjectStage
+  activeStage: ProjectWorkspaceStage
   strategySubView: StrategySubView
   executionSubView: ExecutionSubView
 
@@ -328,8 +330,8 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   openLibrary: (context?: LibraryNavContext) => void
   consumeLibraryNavContext: () => LibraryNavContext | null
   openClient: (clientId: string | null) => void
-  selectProject: (projectId: string, stage?: ProjectStage) => void
-  setActiveStage: (stage: ProjectStage) => void
+  selectProject: (projectId: string, stage?: ProjectWorkspaceStage) => void
+  setActiveStage: (stage: ProjectWorkspaceStage) => void
   setStrategySubView: (view: StrategySubView) => void
   setExecutionSubView: (view: ExecutionSubView) => void
   setSidebarCollapsed: (v: boolean) => void
@@ -486,7 +488,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   libraryNavContext: null,
   selectedClientId: null,
   activeProjectId: null,
-  activeStage: 'brief',
+  activeStage: 'overview',
   strategySubView: 'directions',
   executionSubView: 'budget',
 
@@ -543,7 +545,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       agentThreads: [freshThread, ...persistedThreads],
       activeThreadId: freshThread.id,
       activeProjectId: firstProject?.id ?? null,
-      activeStage: firstProject?.stage ?? 'brief',
+      activeStage: 'overview',
       navSection: 'agent',
       selectedSlideId: firstProject?.deckSlides[0]?.id ?? null
     })
@@ -654,7 +656,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ? {
             navSection: 'project-workspace' as const,
             activeProjectId: firstProject.id,
-            activeStage: firstProject.stage,
+            activeStage: 'overview' as const,
             selectedMindmapNodeId: firstProject.mindmap.nodes[0]?.id ?? null,
             selectedSlideId: firstProject.deckSlides[0]?.id ?? null
           }
@@ -715,7 +717,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({
       navSection: 'project-workspace',
       activeProjectId: projectId,
-      activeStage: stage ?? proj.stage,
+      activeStage: stage ?? 'overview',
       selectedMindmapNodeId: proj.mindmap.nodes[0]?.id ?? null,
       selectedSlideId: proj.deckSlides[0]?.id ?? null
     })
@@ -724,6 +726,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setActiveStage: (activeStage) => {
     const { activeProjectId, projects } = get()
     set({ activeStage })
+    if (activeStage === 'overview') return
     const proj = projects.find((p) => p.id === activeProjectId)
     if (proj && proj.stage !== activeStage) {
       void get()
@@ -1122,11 +1125,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       }))
 
       const chatRule = get().settings?.routing.agent_chat
+      const currentStage = get().activeStage
       const res = await window.aeStudio.sendAgentChat({
         message: trimmed,
         projectId: targetProjectId || undefined,
         clientId: thread.clientId || undefined,
-        activeStage: get().activeStage,
+        activeStage: currentStage === 'overview' ? undefined : currentStage,
         activeView: get().navSection,
         history,
         providerOverride: chatRule?.primary,
@@ -1299,7 +1303,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((s) => ({
       projects: [created, ...s.projects],
       activeProjectId: created.id,
-      activeStage: 'brief',
+      activeStage: 'overview',
       navSection: opts?.silentNav ? s.navSection : 'project-workspace',
       newProjectModalOpen: false
     }))
@@ -1356,8 +1360,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     await window.aeStudio.deleteProject(projectId)
     set((s) => {
       const remaining = s.projects.filter((p) => p.id !== projectId)
-      const nextActive =
-        s.activeProjectId === projectId ? remaining[0]?.id ?? null : s.activeProjectId
+      const deletingActive = s.activeProjectId === projectId
+      const nextActive = deletingActive ? remaining[0]?.id ?? null : s.activeProjectId
       return {
         projects: remaining,
         libraryItems: s.libraryItems.map((item) =>
@@ -1369,6 +1373,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           t.projectId === projectId ? { ...t, projectId: null } : t
         ),
         activeProjectId: nextActive,
+        ...(deletingActive
+          ? {
+              activeStage: 'overview' as const,
+              selectedMindmapNodeId: remaining[0]?.mindmap.nodes[0]?.id ?? null,
+              selectedSlideId: remaining[0]?.deckSlides[0]?.id ?? null
+            }
+          : {}),
         navSection:
           s.navSection === 'project-workspace' && !nextActive ? 'projects' : s.navSection
       }
@@ -1727,11 +1738,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     })
     try {
       const chatRule = get().settings?.routing.agent_chat
+      const currentStage = get().activeStage
       const res = await window.aeStudio.sendAgentChat({
         message,
         projectId: projectId || undefined,
         clientId: get().selectedClientId || undefined,
-        activeStage: get().activeStage,
+        activeStage: currentStage === 'overview' ? undefined : currentStage,
         activeView: get().navSection,
         history: recentChatHistory,
         providerOverride: chatRule?.primary,
