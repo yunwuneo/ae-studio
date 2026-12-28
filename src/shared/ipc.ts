@@ -19,6 +19,8 @@ import type {
   AgentRunRecord,
   AgentStreamEvent,
   AgentThread,
+  AgentToolDescriptor,
+  AppLaunchContext,
   ClientProfile,
   CreateProjectInput,
   ExportResult,
@@ -56,6 +58,7 @@ export const IPC_CHANNELS = {
   AI_TEST_PROVIDER: 'ai:test-provider',
   AI_RUN_TASK: 'ai:run-task',
   AI_SEND_CHAT: 'ai:send-chat',
+  AI_LIST_TOOLS: 'ai:list-tools',
   AI_CANCEL_RUN: 'ai:cancel-run',
   AI_STREAM_EVENT: 'ai:stream-event',
   AGENT_THREAD_SAVE: 'agent:thread-save',
@@ -85,7 +88,8 @@ export const IPC_CHANNELS = {
   EXPORT_XLSX: 'export:xlsx',
   EXPORT_MARKDOWN: 'export:markdown',
   SHELL_OPEN_EXTERNAL: 'shell:open-external',
-  APP_GET_PLATFORM: 'app:get-platform'
+  APP_GET_PLATFORM: 'app:get-platform',
+  APP_GET_LAUNCH_CONTEXT: 'app:get-launch-context'
 } as const
 
 export interface ImportBriefResult {
@@ -137,6 +141,7 @@ export interface LibraryAPI {
 
 export interface AEStudioAPI extends LibraryAPI {
   getPlatform: () => Promise<NodeJS.Platform>
+  getLaunchContext: () => Promise<AppLaunchContext>
   getPathForFile: (file: File) => string
   getWorkspaceState: () => Promise<WorkspaceStateSnapshot>
   saveClient: (client: ClientProfile) => Promise<ClientProfile>
@@ -161,6 +166,7 @@ export interface AEStudioAPI extends LibraryAPI {
     project: Project
   }>
   sendAgentChat: (input: SendAgentChatInput) => Promise<SendAgentChatResult>
+  listAgentTools: () => Promise<AgentToolDescriptor[]>
   saveAgentThread: (thread: AgentThread) => Promise<AgentThread>
   deleteAgentThread: (threadId: string) => Promise<{ ok: boolean }>
   cancelAgentRun: (runId: string) => Promise<{ ok: boolean }>

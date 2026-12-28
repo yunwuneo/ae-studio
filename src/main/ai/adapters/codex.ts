@@ -291,10 +291,43 @@ export class CodexAdapter implements AIProviderAdapter {
       message: `正在通过本机 Codex CLI 执行任务（工作目录已挂载项目 .ae-context/）…`
     })
 
+    const transcript: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      { role: 'user', content: ctx.prompt }
+    ]
+    let turnIndex = 0
+    let lastOutput = ''
+
+    while (true) {
+      const conversationBody =
+        transcript.length === 1
+          ? transcript[0].content
+          : transcript
+              .map((m) => `${m.role === 'user' ? '【用户/工具执行反馈】' : '【你的上一轮输出】'}\n${m.content}`)
+              .join('\n\n')
+      const combinedPrompt = `${ctx.systemInstruction}\n\n${conversationBody}`
+      const turnOutput = await this.runSingleCodexTurn(binPath, combinedPrompt, turnIndex, ctx)
+      lastOutput = turnOutput
+
+      if (!ctx.continueTurn) break
+      const nextPrompt = await ctx.continueTurn(turnOutput, turnIndex)
+      turnIndex += 1
+      if (nextPrompt === null) break
+      transcript.push({ role: 'assistant', content: turnOutput })
+      transcript.push({ role: 'user', content: nextPrompt })
+    }
+
+    return { rawOutput: lastOutput }
+  }
+
+  private async runSingleCodexTurn(
+    binPath: string,
+    combinedPrompt: string,
+    turnIndex: number,
+    ctx: AdapterRunContext
+  ): Promise<string> {
     const ctxDir = path.join(ctx.workspaceDir, '.ae-context')
     fs.mkdirSync(ctxDir, { recursive: true })
-    const outputFile = path.join(ctxDir, `codex-last-${ctx.runId}.txt`)
-    const combinedPrompt = `${ctx.systemInstruction}\n\n${ctx.prompt}`
+    const outputFile = path.join(ctxDir, `codex-last-${ctx.runId}-${turnIndex}.txt`)
     const extra = splitArgs(ctx.config.extraArgs)
 
     const args: string[] = [
@@ -322,7 +355,7 @@ export class CodexAdapter implements AIProviderAdapter {
     // Read prompt from stdin (`-`) to avoid shell ARG_MAX limits on long Briefs
     args.push('-')
 
-    return new Promise<AdapterRunResult>((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
       const child = spawn(binPath, args, {
         cwd: ctx.workspaceDir,
         env: { ...process.env },
@@ -410,7 +443,7 @@ export class CodexAdapter implements AIProviderAdapter {
 
         const finalOutput = fileOutput || lastAgentText.trim()
         if (code === 0 && finalOutput) {
-          resolve({ rawOutput: finalOutput })
+          resolve(finalOutput)
         } else {
           reject(
             new Error(

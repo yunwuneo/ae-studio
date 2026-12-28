@@ -4,8 +4,76 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AE Studio — 客策一体 AI 工作空间</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #f7f7f5;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #111214;
+        }
+      }
+      #boot-prepaint {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #f7f7f5;
+        color: #18181b;
+        -webkit-app-region: drag;
+        transition: opacity 180ms ease;
+      }
+      #boot-prepaint .bp-mark {
+        width: 68px;
+        height: 68px;
+      }
+      #boot-prepaint .bp-stroke {
+        stroke: #18181b;
+      }
+      #boot-prepaint .bp-accent {
+        fill: #225d4e;
+      }
+      @media (prefers-color-scheme: dark) {
+        #boot-prepaint {
+          background: #111214;
+          color: #f4f4f5;
+        }
+        #boot-prepaint .bp-stroke {
+          stroke: #f4f4f5;
+        }
+        #boot-prepaint .bp-accent {
+          fill: #4ab394;
+        }
+      }
+    </style>
   </head>
   <body class="overflow-hidden select-none">
+    <div id="boot-prepaint" aria-hidden="true">
+      <svg class="bp-mark" viewBox="0 0 64 64" fill="none">
+        <path
+          class="bp-stroke"
+          d="M32 7L53.65 19.5V44.5L32 57L10.35 44.5V19.5L32 7Z"
+          stroke-width="1.6"
+          stroke-linejoin="round"
+          opacity="0.22"
+        />
+        <path
+          class="bp-accent"
+          d="M32 19.5L43 25.85L32 32.2L21 25.85L32 19.5Z"
+          opacity="0.35"
+        />
+      </svg>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

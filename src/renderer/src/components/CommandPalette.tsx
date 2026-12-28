@@ -3,6 +3,7 @@ import {
   Bookmark,
   Briefcase,
   Building2,
+  Compass,
   Download,
   MessageSquare,
   Plus,
@@ -34,6 +35,7 @@ export const CommandPalette: React.FC = () => {
     setNewProjectModalOpen,
     setStrategySubView,
     startNewAgentThread,
+    reopenOnboarding,
     runAgentTask,
     exportProject
   } = useWorkspaceStore()
@@ -94,6 +96,13 @@ export const CommandPalette: React.FC = () => {
         hint: '⌘,',
         icon: <Settings className="w-3.5 h-3.5" />,
         action: () => setNavSection('settings')
+      },
+      {
+        id: 'cmd-onboarding',
+        group: '工作空间',
+        label: '重新打开新手引导',
+        icon: <Compass className="w-3.5 h-3.5" />,
+        action: () => reopenOnboarding()
       }
     ]
 
@@ -170,6 +179,7 @@ export const CommandPalette: React.FC = () => {
     exportProject,
     openClient,
     projects,
+    reopenOnboarding,
     runAgentTask,
     selectProject,
     setNavSection,

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import {
   Check,
+  Compass,
   Loader2,
   Monitor,
   Moon,
@@ -38,8 +39,16 @@ const ALL_PROVIDER_OPTIONS: Array<{ kind: AIProviderKind; label: string }> = [
 ]
 
 export const SettingsView: React.FC = () => {
-  const { settings, detections, dataDir, updateSettings, refreshDetections, notify } =
-    useWorkspaceStore()
+  const {
+    settings,
+    detections,
+    dataDir,
+    onboardingDevMode,
+    updateSettings,
+    refreshDetections,
+    reopenOnboarding,
+    notify
+  } = useWorkspaceStore()
 
   const [draft, setDraft] = useState<AISettings | null>(settings)
   const [activeTab, setActiveTab] = useState<SettingsTab>('agents')
@@ -375,12 +384,38 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div className="py-4 flex items-center justify-between gap-4">
-                <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100 shrink-0">
-                  本地数据目录
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                    本地数据目录
+                  </span>
+                  {onboardingDevMode && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#225d4e]/[0.08] dark:bg-emerald-400/12 text-[#225d4e] dark:text-emerald-300 text-[10.5px] font-mono">
+                      DEV 临时隔离
+                    </span>
+                  )}
+                </div>
                 <span className="text-[12px] font-mono text-zinc-500 dark:text-zinc-400 truncate">
                   {dataDir}
                 </span>
+              </div>
+
+              <div className="py-4 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                    新手引导
+                  </div>
+                  <div className="text-[11.5px] text-zinc-400">
+                    重新查看核心功能、使用指引与本机 AI Agent 扫描配置
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => reopenOnboarding()}
+                  className="h-7 px-3 rounded-md border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-700 dark:text-zinc-200 hover:border-[#225d4e]/45 inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span>重新打开引导</span>
+                </button>
               </div>
             </div>
           )}

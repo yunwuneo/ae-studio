@@ -186,7 +186,8 @@ export function createDefaultSettings(): AISettings {
         fallback: 'local-antigravity'
       }
     },
-    theme: 'system'
+    theme: 'system',
+    onboardingCompleted: false
   }
 }
 

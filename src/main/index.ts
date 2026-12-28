@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'path'
 import { Readable } from 'node:stream'
 import { domainToUnicode, pathToFileURL } from 'url'
@@ -6,6 +7,7 @@ import { BrowserWindow, Menu, app, nativeTheme, protocol, shell } from 'electron
 import { IPC_CHANNELS } from '../shared/ipc'
 import { AIRuntimeService } from './ai/runtime'
 import { registerIpcHandlers } from './ipc'
+import { parseLaunchContext } from './launchOptions'
 import { ResearchService } from './research/research'
 import { RASTER_MIME_TYPES } from './research/safeFetch'
 import {
@@ -167,7 +169,28 @@ function createWindow(): BrowserWindow {
 app.whenReady().then(() => {
   app.setName('AE Studio')
 
-  const store = new LocalWorkspaceStore(app.getPath('userData'))
+  const launchContext = parseLaunchContext()
+  let ephemeralBaseDir: string | null = null
+  const cleanupEphemeralDir = (): void => {
+    if (!ephemeralBaseDir) return
+    const target = ephemeralBaseDir
+    ephemeralBaseDir = null
+    try {
+      fs.rmSync(target, { recursive: true, force: true })
+    } catch (err) {
+      console.warn('[AE Studio] Failed to clean up ephemeral onboarding dev dir:', err)
+    }
+  }
+  if (launchContext.onboardingDevMode) {
+    ephemeralBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-studio-onboarding-dev-'))
+    console.info(
+      `[AE Studio] Onboarding Dev Mode enabled (${launchContext.launchFlags.join(', ')}). Ignoring local workspace data; using ephemeral dir: ${ephemeralBaseDir}`
+    )
+    app.once('will-quit', cleanupEphemeralDir)
+    process.once('exit', cleanupEphemeralDir)
+  }
+
+  const store = new LocalWorkspaceStore(ephemeralBaseDir ?? app.getPath('userData'))
   const research = new ResearchService()
   const aiRuntime = new AIRuntimeService(store, research, (event) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -237,7 +260,7 @@ app.whenReady().then(() => {
     }
   })
 
-  registerIpcHandlers(store, aiRuntime, research, () => mainWindow)
+  registerIpcHandlers(store, aiRuntime, research, () => mainWindow, launchContext)
   createNativeMenu()
 
   mainWindow = createWindow()

@@ -8,6 +8,7 @@ import {
   FileUp,
   Loader2,
   Lock,
+  Maximize2,
   Plus,
   RefreshCw,
   SlidersHorizontal,
@@ -15,6 +16,11 @@ import {
   Square,
   X
 } from 'lucide-react'
+import {
+  formatBudgetDisplay,
+  reconcileProjectFromAllAlignmentQuestions,
+  reconcileProjectFromQuestion
+} from '@shared/briefSync'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type { AlignmentQuestion, EventType, Project } from '@shared/types'
 import { OverflowMenu } from '../../components/ui/OverflowMenu'
@@ -64,6 +70,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
     isAgentRunning,
     activeRunMeta,
     latestLiveStatus,
+    setTaskProgressMinimized,
     setActiveStage,
     notify
   } = useWorkspaceStore()
@@ -248,22 +255,32 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
   ): void => {
     const latest =
       useWorkspaceStore.getState().projects.find((p) => p.id === project.id) || project
-    const nextQuestions = latest.brief.alignmentQuestions.map((q) =>
-      q.id === qId ? updater(q) : q
-    )
-    void updateProject({
+    let updatedQuestion: AlignmentQuestion | undefined
+    const nextQuestions = latest.brief.alignmentQuestions.map((q) => {
+      if (q.id !== qId) return q
+      updatedQuestion = updater(q)
+      return updatedQuestion
+    })
+    const baseProject: Project = {
       ...latest,
       brief: {
         ...latest.brief,
         alignmentQuestions: nextQuestions
       }
-    })
+    }
+    const synced = updatedQuestion
+      ? reconcileProjectFromQuestion(baseProject, updatedQuestion)
+      : { project: baseProject, changed: false, changes: [] }
+    void updateProject(synced.project)
+    if (synced.changed) {
+      notify(`已同步项目参数：${synced.changes.join(' · ')}`, 'success')
+    }
   }
 
   const handleLockAndGenerate = async (autoGenerateStrategy: boolean): Promise<void> => {
     const latest =
       useWorkspaceStore.getState().projects.find((p) => p.id === project.id) || project
-    await updateProject({
+    const baseProject: Project = {
       ...latest,
       brief: {
         ...latest.brief,
@@ -272,7 +289,12 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
         isAligned: true,
         alignedAt: new Date().toISOString()
       }
-    })
+    }
+    const synced = reconcileProjectFromAllAlignmentQuestions(baseProject)
+    await updateProject(synced.project)
+    if (synced.changed) {
+      notify(`已将对齐澄清写入项目参数：${synced.changes.join(' · ')}`, 'success')
+    }
     if (autoGenerateStrategy) {
       await runAgentTask({ projectId: project.id, capability: 'strategy_research' })
     } else {
@@ -316,9 +338,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 </span>
                 <span>· {project.city}</span>
                 <span>· {project.venueAreaSqm}㎡</span>
-                <span>
-                  · ¥{(project.budgetMin / 10000).toFixed(0)}–{(project.budgetMax / 10000).toFixed(0)}万
-                </span>
+                <span>· {formatBudgetDisplay(project.budgetMin, project.budgetMax)}</span>
               </div>
 
               <div className="flex items-center gap-1">
@@ -397,6 +417,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
             {isThisProjectRunning && (
               <LiveStatusBar
                 text={latestLiveStatus?.text || '正在拆解 Brief 与缺口…'}
+                onExpand={() => setTaskProgressMinimized(false)}
                 onCancel={() => void cancelActiveRun()}
               />
             )}
@@ -481,8 +502,8 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">
-                  {project.city} · {project.venueAreaSqm}㎡ · ¥
-                  {(project.budgetMin / 10000).toFixed(0)}–{(project.budgetMax / 10000).toFixed(0)}万
+                  {project.city} · {project.venueAreaSqm}㎡ ·{' '}
+                  {formatBudgetDisplay(project.budgetMin, project.budgetMax)}
                 </span>
                 <span className="md:hidden">参数</span>
               </button>
@@ -535,6 +556,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
             <div className="shrink-0 px-6 py-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/70 dark:bg-[#17181B]">
               <LiveStatusBar
                 text={latestLiveStatus?.text || '正在处理中…'}
+                onExpand={() => setTaskProgressMinimized(false)}
                 onCancel={() => void cancelActiveRun()}
               />
             </div>
@@ -834,20 +856,36 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
   )
 }
 
-const LiveStatusBar: React.FC<{ text: string; onCancel: () => void }> = ({ text, onCancel }) => (
+const LiveStatusBar: React.FC<{
+  text: string
+  onExpand?: () => void
+  onCancel: () => void
+}> = ({ text, onExpand, onCancel }) => (
   <div className="flex items-center justify-between gap-3 text-[12px] text-zinc-600 dark:text-zinc-300">
     <div className="flex items-center gap-2 min-w-0">
       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#225d4e] dark:text-emerald-400 shrink-0" />
       <span className="truncate">{text}</span>
     </div>
-    <button
-      type="button"
-      onClick={onCancel}
-      className="inline-flex items-center gap-1 text-[11.5px] text-zinc-400 hover:text-rose-500 shrink-0"
-    >
-      <Square className="w-2.5 h-2.5 fill-current" />
-      中止
-    </button>
+    <div className="flex items-center gap-2.5 shrink-0">
+      {onExpand && (
+        <button
+          type="button"
+          onClick={onExpand}
+          className="inline-flex items-center gap-1 text-[11.5px] text-[#225d4e] dark:text-emerald-300 hover:underline"
+        >
+          <Maximize2 className="w-3 h-3" />
+          展开进度
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onCancel}
+        className="inline-flex items-center gap-1 text-[11.5px] text-zinc-400 hover:text-rose-500"
+      >
+        <Square className="w-2.5 h-2.5 fill-current" />
+        中止
+      </button>
+    </div>
   </div>
 )
 

@@ -53,6 +53,7 @@ export const AgentCopilotDrawer: React.FC = () => {
     setAgentDrawerOpen,
     copilotDraftPrompt,
     clearCopilotDraftPrompt,
+    navSection,
     projects,
     clients,
     activeProjectId,
@@ -88,30 +89,32 @@ export const AgentCopilotDrawer: React.FC = () => {
     })
   }, [agentDrawerOpen, copilotDraftPrompt, clearCopilotDraftPrompt])
 
-  const project = projects.find((p) => p.id === activeProjectId) || null
+  const project =
+    navSection === 'project-workspace'
+      ? projects.find((p) => p.id === activeProjectId) || null
+      : null
   const client = project ? clients.find((c) => c.id === project.clientId) : null
   const selectedNode = project?.mindmap.nodes.find((n) => n.id === selectedMindmapNodeId) || null
-  const clearedTs = project ? copilotClearedAt[project.id] : undefined
+  const scopeId = project?.id || '__global__'
+  const clearedTs = copilotClearedAt[scopeId]
 
   const visibleRuns = useMemo(() => {
-    if (!project) return []
     return recentRuns
       .filter((r) => {
-        if (r.projectId !== project.id) return false
+        if (r.projectId !== scopeId) return false
         if (r.status === 'running') return false
         if (clearedTs && r.startedAt <= clearedTs) return false
         return true
       })
       .slice(0, 10)
       .reverse()
-  }, [project, recentRuns, clearedTs])
+  }, [scopeId, recentRuns, clearedTs])
 
   const showLiveTurn = Boolean(
     isAgentRunning &&
       activeRunMeta &&
       activeRunMeta.source === 'workspace' &&
-      project &&
-      activeRunMeta.projectId === project.id
+      (activeRunMeta.projectId || '__global__') === scopeId
   )
 
   useEffect(() => {
@@ -186,12 +189,12 @@ export const AgentCopilotDrawer: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
-    if (!project || !promptInput.trim() || isAgentRunning) return
+    if (!promptInput.trim() || isAgentRunning) return
     const text = promptInput.trim()
     setPromptInput('')
 
-    if (mode === 'chat') {
-      void sendCopilotChat(project.id, text)
+    if (mode === 'chat' || !project) {
+      void sendCopilotChat(project?.id ?? null, text)
       return
     }
 
@@ -233,10 +236,10 @@ export const AgentCopilotDrawer: React.FC = () => {
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
           )}
-          {project && visibleRuns.length > 0 && (
+          {visibleRuns.length > 0 && (
             <button
               type="button"
-              onClick={() => clearCopilotView(project.id)}
+              onClick={() => clearCopilotView(scopeId)}
               title="清空记录"
               className="w-6 h-6 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
@@ -277,7 +280,9 @@ export const AgentCopilotDrawer: React.FC = () => {
           <div className="h-full flex flex-col items-center justify-center text-center px-4 text-zinc-400">
             <Bot className="w-5 h-5 mb-2 opacity-40" />
             <div className="text-[12px] text-zinc-500 dark:text-zinc-400">
-              {project ? `围绕「${STAGE_LABEL[activeStage]}」提问或微调` : '选择一个项目开始协作'}
+              {project
+                ? `围绕「${STAGE_LABEL[activeStage]}」对话或直接修改数据`
+                : '直接让 Agent 新建客户/项目或查询全局数据'}
             </div>
           </div>
         ) : (
@@ -295,7 +300,25 @@ export const AgentCopilotDrawer: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="border-l-2 border-black/[0.08] dark:border-white/[0.1] pl-3 space-y-1">
+                  <div className="border-l-2 border-black/[0.08] dark:border-white/[0.1] pl-3 space-y-1.5">
+                    {run.toolCalls && run.toolCalls.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {run.toolCalls.map((tc) => (
+                          <span
+                            key={tc.id}
+                            title={tc.summary}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-black/[0.07] dark:border-white/[0.09] text-[10.5px] text-zinc-500 dark:text-zinc-400"
+                          >
+                            {tc.status === 'success' ? (
+                              <CheckCircle2 className="w-2.5 h-2.5 text-[#225d4e] dark:text-emerald-400 shrink-0" />
+                            ) : (
+                              <AlertCircle className="w-2.5 h-2.5 text-rose-500 shrink-0" />
+                            )}
+                            <span className="truncate max-w-[180px]">{tc.label}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {isOk ? (
                       isChat ? (
                         <MarkdownProse content={run.summary || ''} className="!text-[12px]" />
@@ -396,11 +419,13 @@ export const AgentCopilotDrawer: React.FC = () => {
               }
             }}
             placeholder={
-              mode === 'chat'
-                ? '提问或咨询当前项目…'
+              mode === 'chat' || !project
+                ? project
+                  ? '提问或直接下达操作（改预算/物料/策略/导出）…'
+                  : '新建客户/项目、查询或修改全局数据…'
                 : selectedNode && activeStage === 'strategy'
                   ? `微调「${selectedNode.title}」…`
-                  : '输入改写当前画布的指令…'
+                  : '输入重算当前阶段产出的指令…'
             }
             className="w-full px-2.5 pt-2 pb-1 bg-transparent resize-none outline-none text-[12px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 leading-relaxed"
           />
@@ -411,24 +436,26 @@ export const AgentCopilotDrawer: React.FC = () => {
                 type="button"
                 onClick={() => setMode('chat')}
                 className={`px-1.5 py-0.5 rounded transition-colors ${
-                  mode === 'chat'
+                  mode === 'chat' || !project
                     ? 'bg-white dark:bg-[#24262C] text-zinc-900 dark:text-zinc-100 font-medium'
                     : 'text-zinc-500 dark:text-zinc-400'
                 }`}
               >
-                咨询
+                执行
               </button>
-              <button
-                type="button"
-                onClick={() => setMode('mutate')}
-                className={`px-1.5 py-0.5 rounded transition-colors ${
-                  mode === 'mutate'
-                    ? 'bg-white dark:bg-[#24262C] text-zinc-900 dark:text-zinc-100 font-medium'
-                    : 'text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                改写
-              </button>
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => setMode('mutate')}
+                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                    mode === 'mutate'
+                      ? 'bg-white dark:bg-[#24262C] text-zinc-900 dark:text-zinc-100 font-medium'
+                      : 'text-zinc-500 dark:text-zinc-400'
+                  }`}
+                >
+                  重算
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1 flex-nowrap min-w-0">
@@ -445,7 +472,7 @@ export const AgentCopilotDrawer: React.FC = () => {
               ) : (
                 <button
                   type="submit"
-                  disabled={!project || !promptInput.trim()}
+                  disabled={!promptInput.trim()}
                   className="w-6 h-6 rounded-full bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-30 text-white flex items-center justify-center transition-colors shrink-0"
                   title="发送"
                 >

@@ -6,9 +6,10 @@
   "author": "AE Studio",
   "private": true,
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/run-electron-vite.mjs dev",
+    "dev:onboarding": "node scripts/run-electron-vite.mjs dev --onboarding-dev",
     "build": "tsc --noEmit -p tsconfig.node.json --composite false && tsc --noEmit -p tsconfig.web.json --composite false && electron-vite build",
-    "start": "electron-vite preview",
+    "start": "node scripts/run-electron-vite.mjs preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json --composite false && tsc --noEmit -p tsconfig.web.json --composite false",
     "fix:electron": "node scripts/ensure-electron.mjs"
   },

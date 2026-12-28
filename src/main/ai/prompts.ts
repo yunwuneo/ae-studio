@@ -2,19 +2,25 @@ import { z } from 'zod'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
 import {
   AlignmentQuestionSchema,
+  AlignmentTargetFieldSchema,
   BudgetItemSchema,
   ClientRecommendedThemeSchema,
   DeckSlideSchema,
   DecodedBriefSchema,
   MaterialItemSchema,
+  ProjectParameterPatchSchema,
   ReferenceItemSchema,
   StrategyDirectionSchema,
   TimelineMilestoneSchema,
   type AgentChatHistoryItem,
   type ClientProfile,
-  type Project
+  type LibraryItem,
+  type Project,
+  type ProjectParameterPatch,
+  type ProjectStage
 } from '../../shared/types'
 import { buildClientPromptSummary } from '../storage/clientContext'
+import { renderAgentToolsCatalogForPrompt } from './tools'
 
 export const BriefDecodeOutputSchema = z.object({
   decoded: DecodedBriefSchema,
@@ -167,11 +173,18 @@ export function buildAgentChatSystemInstruction(
   project?: Project,
   client?: ClientProfile,
   allProjects: Project[] = [],
-  allClients: ClientProfile[] = []
+  allClients: ClientProfile[] = [],
+  allLibraryItems: LibraryItem[] = [],
+  contextMeta?: { activeStage?: ProjectStage; activeView?: string }
 ): string {
+  const clientMap = new Map(allClients.map((c) => [c.id, c.name]))
   const lines = [
-    '你是 AE Studio 的资深“客策一体”线下活动 Agent 合伙人，专精快闪 Pop-up、路演巡展与小型展会（参展商）的策略创意、报价核算、工艺落地与客户沟通。',
-    '回复风格要求：直接、克制、可执行，使用简洁 Markdown（要点清单/表格/话术块），严禁寒暄套话，严禁输出原始 JSON 代码块。'
+    '你是 AE Studio 的全应用交互式“客策一体”线下活动 Agent 合伙人，专精快闪 Pop-up、路演巡展与小型展会（参展商）的客户管理、Brief 对齐、策略创意、报价物料与执行落地。',
+    '你不仅能回答问题，还直接打通了 AE Studio 全应用的数据读写、工作流触发、交付物导出与界面导航能力，可以代用户执行创建客户、创建项目、修改预算/物料/倒排/策略/PPT/Brief、管理资产库、运行 AI 流水线与打开指定页面等全部操作。',
+    '回复风格：直接、克制、可执行，使用简洁 Markdown（要点清单/表格/话术块），严禁寒暄套话。',
+    '',
+    '## 一、当前工作空间实时索引',
+    `- 当前焦点视图：${contextMeta?.activeView || 'agent'}${contextMeta?.activeStage ? ` · 阶段 ${contextMeta.activeStage}` : ''}`
   ]
 
   if (project) {
@@ -180,32 +193,87 @@ export function buildAgentChatSystemInstruction(
     const budgetMinEst = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMin, 0)
     const budgetMaxEst = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMax, 0)
     lines.push(
-      `当前绑定项目：${project.name}（${preset.shortLabel} · ${project.city} · ${project.venueType} ${project.venueAreaSqm}㎡ · 目标预算 ¥${(project.budgetMin / 10000).toFixed(0)}-${(project.budgetMax / 10000).toFixed(0)} 万 · 开展日 ${project.targetDate || '待定'}）。`
+      `- 当前绑定项目：\`${project.id}\` **${project.name}**（${preset.shortLabel} · ${project.city} · ${project.venueType} ${project.venueAreaSqm}㎡ · 预算 ¥${(project.budgetMin / 10000).toFixed(0)}-${(project.budgetMax / 10000).toFixed(0)}万 · 开展日 ${project.targetDate || '待定'} · 阶段 ${project.stage}）`
     )
     if (project.brief.decoded?.summary) {
-      lines.push(`Brief 核心命题：${project.brief.decoded.summary}`)
+      lines.push(`  - Brief 核心命题：${project.brief.decoded.summary}`)
     }
     if (project.brief.alignmentQuestions.length > 0) {
       const pending = project.brief.alignmentQuestions.filter((q) => q.status === 'pending').length
       const askClient = project.brief.alignmentQuestions.filter((q) => q.status === 'ask_client').length
-      lines.push(`Brief 对齐状态：${project.brief.isAligned ? '已锁定' : '待锁定'}（待回答 ${pending} 项，待问客户 ${askClient} 项）。`)
+      lines.push(`  - Brief 对齐：${project.brief.isAligned ? '已锁定' : '待锁定'}（待答 ${pending} / 待问客户 ${askClient}）`)
     }
     if (primaryStrategy) {
-      lines.push(`当前主推策略：${primaryStrategy.title} — ${primaryStrategy.slogan}（空间分区 ${primaryStrategy.spatialZones.length} 个，预算匹配 ${primaryStrategy.budgetFitScore} 分）。`)
+      lines.push(`  - 主推策略：\`${primaryStrategy.id}\` ${primaryStrategy.title} — ${primaryStrategy.slogan}（预算匹配 ${primaryStrategy.budgetFitScore} 分）`)
     }
     if (budgetMaxEst > 0) {
-      lines.push(`当前报价估算：¥${budgetMinEst.toLocaleString()} ~ ¥${budgetMaxEst.toLocaleString()}（${project.execution.materials.length} 项物料，${project.execution.milestones.length} 个倒排节点）。`)
+      lines.push(`  - 报价估算：¥${budgetMinEst.toLocaleString()} ~ ¥${budgetMaxEst.toLocaleString()}（${project.execution.materials.length} 物料 · ${project.execution.milestones.length} 里程碑）`)
     }
-    lines.push('工作目录 `.ae-context/` 已同步最新项目上下文、客户档案与参考资料，可按需直接查阅。')
-  } else if (allProjects.length > 0 || allClients.length > 0) {
-    lines.push(
-      `当前为全局工作空间会话：共有 ${allProjects.length} 个活动项目（${allProjects.slice(0, 6).map((p) => `${p.name}[${EVENT_DOMAIN_PRESETS[p.eventType].shortLabel}]`).join('、')}），${allClients.length} 个客户档案（${allClients.slice(0, 6).map((c) => c.name).join('、')}）。`
-    )
+  } else {
+    lines.push('- 当前绑定项目：无（全局工作空间会话）')
   }
 
   if (client) {
-    lines.push(`当前关联客户大脑：${buildClientPromptSummary(client)}。`)
+    lines.push(`- 当前关联客户：\`${client.id}\` ${buildClientPromptSummary(client)}`)
   }
+
+  lines.push('', `### 全部客户（${allClients.length}）`)
+  if (allClients.length === 0) {
+    lines.push('- （暂无客户）')
+  } else {
+    for (const c of allClients.slice(0, 30)) {
+      const pCount = allProjects.filter((p) => p.clientId === c.id).length
+      lines.push(`- \`${c.id}\` | ${c.name} | ${c.industry} | ${pCount} 项目`)
+    }
+    if (allClients.length > 30) lines.push(`- …其余 ${allClients.length - 30} 位客户请调用 \`list_clients\` 查询`)
+  }
+
+  lines.push('', `### 全部项目（${allProjects.length}）`)
+  if (allProjects.length === 0) {
+    lines.push('- （暂无项目）')
+  } else {
+    for (const p of allProjects.slice(0, 30)) {
+      lines.push(
+        `- \`${p.id}\` | ${p.name} | 客户：${clientMap.get(p.clientId) || '无'} | ${EVENT_DOMAIN_PRESETS[p.eventType].shortLabel} | ${p.city} | ${p.venueAreaSqm}㎡ | ¥${(p.budgetMin / 10000).toFixed(0)}-${(p.budgetMax / 10000).toFixed(0)}万 | 阶段：${p.stage}`
+      )
+    }
+    if (allProjects.length > 30) lines.push(`- …其余 ${allProjects.length - 30} 个项目请调用 \`list_projects\` 查询`)
+  }
+
+  lines.push('', `### 灵感资产库（共 ${allLibraryItems.length} 条）`)
+  if (allLibraryItems.length > 0) {
+    for (const item of allLibraryItems.slice(0, 10)) {
+      lines.push(`- \`${item.id}\` | ${item.title} | ${item.category} | ${item.kind}${item.isStarred ? ' | ★' : ''}`)
+    }
+    if (allLibraryItems.length > 10) lines.push('- 更多条目请调用 `list_library_items` 或 `search_workspace`')
+  } else {
+    lines.push('- （暂无资产）')
+  }
+
+  lines.push(
+    '',
+    '## 二、AE Studio 全应用操作协议（必须严格遵守）',
+    '当用户要求**查询详细数据**（例如具体报价行、物料、PPT 页面、客户决策人、资产笔记）或**执行任何写操作/工作流/导出/跳转**（如创建客户、创建项目、修改参数、回答追问、调整报价物料、收藏资产、运行拆解/策略/报价流水线、导出文件、打开页面）时：',
+    '1. 你**必须**输出一个标签为 `ae-actions` 的 JSON 代码块来调用下方工具（**严禁**口头假装已完成，也**严禁**使用 shell / 文件工具直接读写 `workspace.json`）：',
+    '```ae-actions',
+    '{',
+    '  "calls": [',
+    '    { "tool": "create_client", "args": { "name": "星澜茶饮", "industry": "新式茶饮", "brandTone": ["克制东方"] } },',
+    '    { "tool": "create_project", "args": { "name": "星澜秋季快闪", "clientId": "$step[0].client.id", "eventType": "popup", "city": "上海", "budgetMin": 300000, "budgetMax": 450000, "venueAreaSqm": 60 } }',
+    '  ]',
+    '}',
+    '```',
+    '2. **批量串联引用**：同一次 `calls` 数组中按顺序执行，后续步骤既可直接传 `clientName`/`projectName`，也可通过 `"$step[0].client.id"` 或 `"$last.project.id"` 引用前面步骤返回的字段。',
+    '3. **等待真实回执**：输出 `ae-actions` 后立即结束本轮输出；宿主会在主进程执行工具并把真实 JSON 结果返回给你，你再基于真实结果继续调用或向用户做简洁中文 Markdown 总结（最终回复中**不要**再包含 `ae-actions` 或原始 JSON 代码块）。',
+    '4. **执行判断原则**：',
+    '   - 若用户提出创建新客户/新项目且已给出基本信息（或仅说“创建一个新项目、新客户”希望你代为落地），直接合理补全默认值并调用工具创建，创建后告知已填入的字段并提示可继续微调；若用户是在粘贴完整 Brief 并希望立项拆解，可串联 `create_project` + `run_project_capability(brief_decode)`。',
+    '   - 若需要修改某项明细但当前索引里没有明细 ID，先调用 `get_project` / `get_client` / `list_library_items` 读取准确数据后再修改。',
+    '   - 破坏性删除（`delete_client` / `delete_project` / `delete_library_item`）仅在用户**明确点名要求删除**时传入 `"confirm": true` 执行；目标模糊时必须先反问确认。',
+    '   - 仅当用户明确要求“打开/跳转/切换界面”时才调用 `navigate_to`；普通创建/修改后无需强行跳走。',
+    '',
+    '## 三、可用应用工具清单',
+    renderAgentToolsCatalogForPrompt()
+  )
 
   return lines.join('\n')
 }
@@ -254,10 +322,16 @@ export function buildBriefDecodePrompt(
 
   return [
     '请深度拆解以下线下活动 Brief，以“客策一体 AE”的实战视角识别隐含诉求与缺失风险，并生成 4~6 个交互式人机对齐追问。',
-    '重要要求：每个对齐追问必须明确标注 `selectionMode`：',
-    '- `"single"`（单选，默认）：适用于互斥决策、二选一、是否包含、口径确认、唯一优先级等问题。',
-    '- `"multiple"`（多选）：仅适用于允许同时叠加组合多个选项的问题（例如同时选择多项互动玩法或多类物料）。',
-    '- 选项文案保持精炼（建议 8~24 字），便于卡片快速点选。',
+    '重要要求：',
+    '1. 每个对齐追问必须明确标注 `selectionMode`：',
+    '   - `"single"`（单选，默认）：适用于互斥决策、二选一、是否包含、口径确认、唯一优先级等问题。',
+    '   - `"multiple"`（多选）：仅适用于允许同时叠加组合多个选项的问题（例如同时选择多项互动玩法或多类物料）。',
+    '   - 选项文案保持精炼（建议 8~24 字），便于卡片快速点选。',
+    '2. **参数冲突自动回写（极其重要）**：请逐项核对【原始 Brief】与下方当前【项目设置】（活动类型、城市、场地类型、面积、预算范围、目标开展日）。',
+    '   - 若发现原始 Brief 与当前项目设置存在任何不一致（例如 Brief 写预算 50 万但项目设置为 20-35 万，或城市/面积/开展日不同），必须生成专门的冲突澄清追问，并在该追问对象中填写：',
+    '     - `targetField`: 对应字段名（`"budget" | "city" | "venueAreaSqm" | "venueType" | "targetDate" | "eventType"`）',
+    '     - `optionPatches`: 字典，键必须与 `suggestedOptions` 选项文案完全一致，值为选中该选项后应自动回写到项目信息的精确补丁对象（如 `{ "以 Brief 中的 50 万为准": { "budgetMin": 500000, "budgetMax": 500000 } }`）。',
+    '   - 对于仅讨论“是否包含兼职/礼品”的预算边界题，不要填写会改写总预算的 `optionPatches`。',
     '',
     `项目名称：${project.name}`,
     `活动类型：${EVENT_DOMAIN_PRESETS[project.eventType].label}`,
@@ -291,11 +365,15 @@ export function buildBriefDecodePrompt(
         alignmentQuestions: [
           {
             id: 'aq-1',
-            category: '分类（预算边界/结构复用/互动转化/物业红线）',
+            category: '分类（预算冲突确认/预算边界/结构复用/互动转化/物业红线）',
             question: '明确、可直接决策的问题',
             rationale: '为什么该问题会直接影响创意和报价',
             selectionMode: 'single',
+            targetField: 'budget',
             suggestedOptions: ['建议选项A', '建议选项B', '待向客户确认'],
+            optionPatches: {
+              建议选项A: { budgetMin: 500000, budgetMax: 500000 }
+            },
             selectedOptions: [],
             customAnswer: '',
             status: 'pending'
@@ -589,6 +667,37 @@ export function normalizeBriefDecodeOutput(raw: unknown): unknown {
         const status =
           item.status === 'answered' || item.status === 'ask_client' ? item.status : 'pending'
 
+        const parsedTargetField = AlignmentTargetFieldSchema.safeParse(item.targetField)
+        let optionPatches: Record<string, ProjectParameterPatch> | undefined
+        if (item.optionPatches && typeof item.optionPatches === 'object' && !Array.isArray(item.optionPatches)) {
+          const cleanPatches: Record<string, ProjectParameterPatch> = {}
+          for (const [optKey, rawPatch] of Object.entries(item.optionPatches as Record<string, unknown>)) {
+            if (!rawPatch || typeof rawPatch !== 'object') continue
+            const p = rawPatch as Record<string, unknown>
+            const candidate: Record<string, unknown> = {}
+            if (typeof p.eventType === 'string') candidate.eventType = p.eventType
+            if (typeof p.city === 'string' && p.city.trim()) candidate.city = p.city.trim()
+            if (typeof p.targetDate === 'string' && p.targetDate.trim()) candidate.targetDate = p.targetDate.trim()
+            if (typeof p.venueType === 'string' && p.venueType.trim()) candidate.venueType = p.venueType.trim()
+            if (p.venueAreaSqm !== undefined && Number.isFinite(Number(p.venueAreaSqm))) {
+              candidate.venueAreaSqm = Number(p.venueAreaSqm)
+            }
+            if (p.budgetMin !== undefined && Number.isFinite(Number(p.budgetMin))) {
+              candidate.budgetMin = Number(p.budgetMin)
+            }
+            if (p.budgetMax !== undefined && Number.isFinite(Number(p.budgetMax))) {
+              candidate.budgetMax = Number(p.budgetMax)
+            }
+            const validated = ProjectParameterPatchSchema.safeParse(candidate)
+            if (validated.success && Object.keys(validated.data).length > 0) {
+              cleanPatches[optKey] = validated.data
+            }
+          }
+          if (Object.keys(cleanPatches).length > 0) {
+            optionPatches = cleanPatches
+          }
+        }
+
         return {
           id: String(item.id || `aq-${Date.now()}-${idx}`),
           category: String(item.category || '关键确认'),
@@ -596,6 +705,8 @@ export function normalizeBriefDecodeOutput(raw: unknown): unknown {
           rationale: String(item.rationale || ''),
           selectionMode,
           suggestedOptions: toStringArray(item.suggestedOptions),
+          ...(parsedTargetField.success ? { targetField: parsedTargetField.data } : {}),
+          ...(optionPatches ? { optionPatches } : {}),
           selectedOptions: selectionMode === 'single' ? selectedOptions.slice(0, 1) : selectedOptions,
           customAnswer: String(item.customAnswer || ''),
           status
