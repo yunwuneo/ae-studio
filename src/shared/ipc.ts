@@ -1,5 +1,10 @@
 import type {
   AddLibraryToProjectInput,
+  AnalyzeClientInput,
+  AnalyzeClientResult,
+  ClientCaseUrlFetchResult,
+  ClientMediaResult,
+  ClientMediaUploadBytesInput,
   CreateLibraryFromUrlInput,
   ImportClipboardImageInput,
   ImportLibraryFilesResult,
@@ -36,6 +41,11 @@ export const IPC_CHANNELS = {
   WORKSPACE_GET_STATE: 'workspace:get-state',
   CLIENT_SAVE: 'client:save',
   CLIENT_DELETE: 'client:delete',
+  CLIENT_ANALYZE: 'client:analyze',
+  CLIENT_PICK_CASE_COVER: 'client:pick-case-cover',
+  CLIENT_SAVE_CASE_COVER_BYTES: 'client:save-case-cover-bytes',
+  CLIENT_FETCH_CASE_URL: 'client:fetch-case-url',
+  CLIENT_EXPORT_MARKDOWN: 'client:export-markdown',
   PROJECT_CREATE: 'project:create',
   PROJECT_UPDATE: 'project:update',
   PROJECT_DELETE: 'project:delete',
@@ -136,6 +146,11 @@ export interface AEStudioAPI extends LibraryAPI {
   getWorkspaceState: () => Promise<WorkspaceStateSnapshot>
   saveClient: (client: ClientProfile) => Promise<ClientProfile>
   deleteClient: (clientId: string) => Promise<{ ok: boolean }>
+  analyzeClient: (input: AnalyzeClientInput) => Promise<AnalyzeClientResult>
+  pickClientCaseCover: () => Promise<ClientMediaResult>
+  saveClientCaseCoverBytes: (input: ClientMediaUploadBytesInput) => Promise<ClientMediaResult>
+  fetchClientCaseUrl: (url: string) => Promise<ClientCaseUrlFetchResult>
+  exportClientMarkdown: (clientId: string) => Promise<ExportResult>
   createProject: (input: CreateProjectInput) => Promise<Project>
   updateProject: (project: Project) => Promise<Project>
   deleteProject: (projectId: string) => Promise<{ ok: boolean }>

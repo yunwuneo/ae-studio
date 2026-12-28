@@ -5,9 +5,11 @@ import { z } from 'zod'
 import { reconcileProjectFromQuestion } from '../../shared/briefSync'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
 import {
+  ClientProfileSchema,
   EventTypeSchema,
   LibraryCategorySchema,
   ReferenceCategorySchema,
+  StakeholderDecisionPowerSchema,
   type AICapability,
   type AgentArtifactLink,
   type AgentNavigationIntent,
@@ -317,7 +319,11 @@ const StakeholderInputSchema = z.object({
   name: z.string().trim().min(1),
   role: z.string().trim().default('对接人'),
   aestheticPref: z.string().trim().default(''),
-  coreConcern: z.string().trim().default('')
+  coreConcern: z.string().trim().default(''),
+  decisionPower: StakeholderDecisionPowerSchema.optional(),
+  contactInfo: z.string().trim().default(''),
+  communicationStyle: z.string().trim().default(''),
+  taboos: z.string().trim().default('')
 })
 
 const StringListInput = z.union([z.array(z.string()), z.string()]).optional()
@@ -465,10 +471,14 @@ export const AGENT_TOOL_DEFINITIONS: ErasedAgentToolDefinition[] = [
           id: c.id,
           name: c.name,
           industry: c.industry,
+          cooperationStatus: c.cooperationStatus,
+          typicalBudgetRange: c.typicalBudgetRange,
           brandTone: c.brandTone,
           visualKeywords: c.visualKeywords,
           redlines: c.redlines,
           stakeholderCount: c.stakeholders.length,
+          pastCaseCount: c.pastCases.length,
+          hasBrandAnalysis: Boolean(c.brandAnalysis),
           projectCount: snap.projects.filter((p) => p.clientId === c.id).length,
           libraryItemCount: snap.libraryItems.filter((i) => i.linkedClientIds.includes(c.id)).length
         }))
@@ -534,7 +544,7 @@ export const AGENT_TOOL_DEFINITIONS: ErasedAgentToolDefinition[] = [
     }),
     async execute(args, ctx) {
       const now = new Date().toISOString()
-      const client: ClientProfile = {
+      const client: ClientProfile = ClientProfileSchema.parse({
         id: `client-${randomUUID().slice(0, 8)}`,
         name: args.name,
         industry: args.industry || '消费品与生活方式',
@@ -546,13 +556,17 @@ export const AGENT_TOOL_DEFINITIONS: ErasedAgentToolDefinition[] = [
           name: st.name,
           role: st.role || '对接人',
           aestheticPref: st.aestheticPref || '',
-          coreConcern: st.coreConcern || ''
+          coreConcern: st.coreConcern || '',
+          decisionPower: st.decisionPower,
+          contactInfo: st.contactInfo || '',
+          communicationStyle: st.communicationStyle || '',
+          taboos: st.taboos || ''
         })),
         redlines: normalizeStringList(args.redlines),
         notes: args.notes || '',
         createdAt: now,
         updatedAt: now
-      }
+      })
       const saved = ctx.store.saveClient(client)
       ctx.state.mutated = true
       ctx.state.boundClientId = saved.id
@@ -624,7 +638,11 @@ export const AGENT_TOOL_DEFINITIONS: ErasedAgentToolDefinition[] = [
               name: st.name,
               role: st.role || '对接人',
               aestheticPref: st.aestheticPref || '',
-              coreConcern: st.coreConcern || ''
+              coreConcern: st.coreConcern || '',
+              decisionPower: st.decisionPower,
+              contactInfo: st.contactInfo || '',
+              communicationStyle: st.communicationStyle || '',
+              taboos: st.taboos || ''
             }))
           : [
               ...prev.stakeholders,
@@ -633,7 +651,11 @@ export const AGENT_TOOL_DEFINITIONS: ErasedAgentToolDefinition[] = [
                 name: st.name,
                 role: st.role || '对接人',
                 aestheticPref: st.aestheticPref || '',
-                coreConcern: st.coreConcern || ''
+                coreConcern: st.coreConcern || '',
+                decisionPower: st.decisionPower,
+                contactInfo: st.contactInfo || '',
+                communicationStyle: st.communicationStyle || '',
+                taboos: st.taboos || ''
               }))
             ]
 

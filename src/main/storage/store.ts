@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
 import {
   AgentThreadSchema,
+  ClientProfileSchema,
   LibraryItemSchema,
   AlignmentQuestionSchema,
   BudgetItemSchema,
@@ -19,6 +20,7 @@ import {
   TimelineMilestoneSchema,
   toReferenceCategory,
   type AddLibraryToProjectInput,
+  type ClientCaseUrlFetchResult,
   type CreateLibraryFromUrlInput,
   type ImportLibraryFilesResult,
   type LibraryAttachment,
@@ -39,9 +41,10 @@ import {
 import { LIBRARY_DOCUMENT_MIME_TYPES, parseLibraryDocument } from '../parsers/briefParser'
 import { MAX_RASTER_BYTES, parsePublicHttpUrl, RASTER_MIME_TYPES, sniffRasterImage } from '../research/safeFetch'
 import { captureWebUrl, downloadSafeCoverImage } from '../research/webClipper'
+import { renderClientDossierMarkdown } from './clientContext'
 import { referencedLibraryIds, renderProjectLibraryContextMarkdown } from './libraryContext'
 import {
-  archiveLibraryDocument, assetUrl, isSinglePathSegment, LIBRARY_ASSET_NAMESPACE, readLibraryImageFile, resolveContainedDirectory,
+  archiveLibraryDocument, assetUrl, CLIENT_ASSET_NAMESPACE, isSinglePathSegment, LIBRARY_ASSET_NAMESPACE, readLibraryImageFile, resolveContainedDirectory,
   resolveContainedFile, safeLibraryFileName, writeContentAddressedRaster, type LibraryBucket
 } from './libraryFiles'
 import { createDefaultSettings, createSeedClients, createSeedProjects } from './seed'
@@ -56,16 +59,8 @@ interface PersistedData {
   libraryItems: LibraryItem[]
 }
 
-const textList = z.array(z.string())
 const dated = { createdAt: z.string(), updatedAt: z.string() }
-const storedClientSchema: z.ZodType<ClientProfile> = z.object({
-  ...dated, id: z.string().min(1), name: z.string(), industry: z.string(),
-  brandTone: textList, visualKeywords: textList, targetAudience: z.string(),
-  stakeholders: z.array(z.object({
-    id: z.string(), name: z.string(), role: z.string(), aestheticPref: z.string(), coreConcern: z.string()
-  })),
-  redlines: textList, notes: z.string()
-})
+const storedClientSchema: z.ZodType<ClientProfile, z.ZodTypeDef, unknown> = ClientProfileSchema
 
 const storedProjectSchema = z.object({
   ...dated, id: z.string().min(1), name: z.string(), clientId: z.string(),
@@ -178,6 +173,8 @@ export class LocalWorkspaceStore {
     fs.mkdirSync(this.projectsRootDir, { recursive: true })
 
     fs.mkdirSync(path.join(this.dataDir, 'library'), { recursive: true })
+    fs.mkdirSync(path.join(this.dataDir, 'clients', 'media'), { recursive: true })
+    fs.mkdirSync(path.join(this.dataDir, 'clients', 'context'), { recursive: true })
     const libraryRoot = this.getLibraryFolderPath()
     for (const bucket of ['media', 'files'] as const) fs.mkdirSync(path.join(libraryRoot, bucket), { recursive: true })
     this.cleanupOldLibraryTemps()
@@ -201,7 +198,7 @@ export class LocalWorkspaceStore {
         })
         const clients = parsed.clients.flatMap((client) => {
           const result = storedClientSchema.safeParse(client)
-          return result.success ? [result.data] : []
+          return result.success ? [this.hydrateClient(result.data)] : []
         })
         const recovered = projects.length !== parsed.projects.length || clients.length !== parsed.clients.length
         if (recovered) this.backupCorruptWorkspace('已跳过损坏的项目或客户记录')
@@ -342,11 +339,115 @@ export class LocalWorkspaceStore {
   public resolveAssetFilePath(slug: string, fileName: string): string | null {
     if (!isSinglePathSegment(slug) || !safeLibraryFileName('media', fileName)) return null
     if (slug === LIBRARY_ASSET_NAMESPACE) return this.resolveLibraryFile('media', fileName)
+    if (slug === CLIENT_ASSET_NAMESPACE) return this.resolveClientMediaFile(fileName)
     if (slug.startsWith('__') || !this.state.projects.some((project) => project.slug === slug)) return null
     const root = resolveContainedDirectory(this.dataDir, 'projects')
     const projectDir = root && resolveContainedDirectory(root, slug)
     const assetsDir = projectDir && resolveContainedDirectory(projectDir, 'assets')
     return assetsDir ? resolveContainedFile(assetsDir, fileName) : null
+  }
+
+  private getClientMediaDir(): string {
+    const clientsDir = resolveContainedDirectory(this.dataDir, 'clients')
+    if (!clientsDir) throw new Error('客户数据目录超出工作区')
+    const mediaDir = resolveContainedDirectory(clientsDir, 'media')
+    if (!mediaDir) throw new Error('客户媒体目录超出工作区')
+    return mediaDir
+  }
+
+  private resolveClientMediaFile(fileName: string): string | null {
+    if (!safeLibraryFileName('media', fileName)) return null
+    try {
+      return resolveContainedFile(this.getClientMediaDir(), fileName)
+    } catch {
+      return null
+    }
+  }
+
+  private hydrateClient(client: ClientProfile): ClientProfile {
+    return {
+      ...client,
+      pastCases: client.pastCases.map((entry) => {
+        const coverPath = entry.coverFileName ? this.resolveClientMediaFile(entry.coverFileName) : null
+        return {
+          ...entry,
+          coverFileName: coverPath ? entry.coverFileName : '',
+          localAssetUrl: coverPath ? assetUrl(CLIENT_ASSET_NAMESPACE, entry.coverFileName) : '',
+          localImagePath: coverPath ?? ''
+        }
+      })
+    }
+  }
+
+  private cleanupUnreferencedClientMedia(fileName: string): void {
+    if (!fileName || !safeLibraryFileName('media', fileName)) return
+    const referenced = this.state.clients.some((client) =>
+      client.pastCases.some((entry) => entry.coverFileName === fileName)
+    )
+    if (referenced) return
+    try {
+      fs.unlinkSync(path.join(this.getClientMediaDir(), fileName))
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'EBUSY') {
+        console.warn('无法清理未引用的客户案例图片', fileName, error)
+      }
+    }
+  }
+
+  public saveClientMediaBuffer(buffer: Buffer): {
+    coverFileName: string
+    localAssetUrl: string
+    localImagePath: string
+  } {
+    if (buffer.length > MAX_RASTER_BYTES) throw new Error('图片大于 10 MB')
+    const detected = sniffRasterImage(buffer)
+    if (!detected) throw new Error('只支持 PNG、JPEG、WebP 或 GIF 图片')
+    const saved = writeContentAddressedRaster(this.getClientMediaDir(), detected.ext, buffer)
+    return {
+      coverFileName: saved.fileName,
+      localAssetUrl: assetUrl(CLIENT_ASSET_NAMESPACE, saved.fileName),
+      localImagePath: saved.filePath
+    }
+  }
+
+  public async fetchClientCaseUrl(url: string): Promise<ClientCaseUrlFetchResult> {
+    const { preview, cover } = await prepareWebCapture(url)
+    if (cover) {
+      try {
+        const saved = this.saveClientMediaBuffer(cover)
+        return {
+          preview: { ...preview, coverCached: true },
+          ...saved
+        }
+      } catch {
+        // Return metadata even if cover couldn't be cached as raster
+      }
+    }
+    return {
+      preview: { ...preview, coverCached: false },
+      coverFileName: '',
+      localAssetUrl: '',
+      localImagePath: ''
+    }
+  }
+
+  public renderClientMarkdown(clientId: string): string {
+    const client = this.getClient(clientId)
+    if (!client) throw new Error('未找到客户档案')
+    return renderClientDossierMarkdown(client, this.state.projects, this.state.libraryItems)
+  }
+
+  public syncClientContextWorkspace(clientId: string): string {
+    const client = this.getClient(clientId)
+    if (!client) throw new Error('未找到客户档案')
+    const clientsDir = resolveContainedDirectory(this.dataDir, 'clients')
+    const ctxDir = clientsDir && resolveContainedDirectory(clientsDir, 'context')
+    if (!ctxDir) throw new Error('客户上下文目录无效')
+    const safeId = client.id.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 64) || 'client'
+    const dossierMd = renderClientDossierMarkdown(client, this.state.projects, this.state.libraryItems)
+    writeTextIfChanged(path.join(ctxDir, `${safeId}-dossier.md`), dossierMd)
+    return ctxDir
   }
 
   public syncProjectContextFiles(projectId: string): string {
@@ -359,24 +460,7 @@ export class LocalWorkspaceStore {
     const preset = EVENT_DOMAIN_PRESETS[project.eventType]
 
     const clientMd = client
-      ? [
-          `# 客户大脑：${client.name}`,
-          `- **行业**：${client.industry}`,
-          `- **品牌调性**：${client.brandTone.join(' / ')}`,
-          `- **视觉关键词**：${client.visualKeywords.join(' / ')}`,
-          `- **目标客群**：${client.targetAudience}`,
-          '',
-          '## 关键决策人与偏好',
-          ...client.stakeholders.map(
-            (s) => `- **${s.name}（${s.role}）**：审美偏好「${s.aestheticPref}」；核心关切「${s.coreConcern}」`
-          ),
-          '',
-          '## 绝对红线与雷区',
-          ...client.redlines.map((r) => `- ${r}`),
-          '',
-          '## AE 私域备注',
-          client.notes || '无'
-        ].join('\n')
+      ? renderClientDossierMarkdown(client, this.state.projects, this.state.libraryItems)
       : '# 客户档案：未关联客户'
 
     const presetMd = [
@@ -468,12 +552,14 @@ export class LocalWorkspaceStore {
 
   public saveClient(client: ClientProfile): ClientProfile {
     const now = new Date().toISOString()
-    const next: ClientProfile = {
+    const previous = this.getClient(client.id)
+    const parsed = ClientProfileSchema.parse({
       ...client,
       id: client.id || `client-${Date.now()}`,
-      createdAt: client.createdAt || now,
+      createdAt: client.createdAt || previous?.createdAt || now,
       updatedAt: now
-    }
+    })
+    const next = this.hydrateClient(parsed)
     const idx = this.state.clients.findIndex((c) => c.id === next.id)
     if (idx >= 0) {
       this.state.clients[idx] = next
@@ -481,11 +567,20 @@ export class LocalWorkspaceStore {
       this.state.clients.unshift(next)
     }
     this.persist()
-    this.syncAllProjectContexts()
+    if (previous) {
+      const retainedCovers = new Set(next.pastCases.map((c) => c.coverFileName).filter(Boolean))
+      for (const oldCase of previous.pastCases) {
+        if (oldCase.coverFileName && !retainedCovers.has(oldCase.coverFileName)) {
+          this.cleanupUnreferencedClientMedia(oldCase.coverFileName)
+        }
+      }
+    }
+    this.syncAffectedProjectContexts([], [next.id])
     return next
   }
 
   public deleteClient(clientId: string): void {
+    const previous = this.getClient(clientId)
     const projects = this.state.projects.filter((project) => project.clientId === clientId)
     const affectedItems = this.state.libraryItems.filter((item) => item.linkedClientIds.includes(clientId))
     this.commit({
@@ -496,6 +591,11 @@ export class LocalWorkspaceStore {
         ? { ...item, linkedClientIds: item.linkedClientIds.filter((id) => id !== clientId) }
         : item)
     })
+    if (previous) {
+      for (const entry of previous.pastCases) {
+        if (entry.coverFileName) this.cleanupUnreferencedClientMedia(entry.coverFileName)
+      }
+    }
     this.syncLibraryItemContexts(
       [...affectedItems, ...affectedItems.flatMap((item) => this.getLibraryItem(item.id) ?? [])],
       projects.map((project) => project.id)

@@ -48,6 +48,7 @@ export default function App(): React.ReactElement {
     projects,
     settings,
     navSection,
+    selectedClientId,
     activeProjectId,
     activeStage,
     sidebarCollapsed,
@@ -67,6 +68,7 @@ export default function App(): React.ReactElement {
     setCommandPaletteOpen,
     setNewProjectModalOpen,
     setNavSection,
+    openClient,
     setActiveStage,
     openAgentWithProject,
     dismissToast
@@ -177,6 +179,9 @@ export default function App(): React.ReactElement {
   const activeClient = activeProject
     ? clients.find((c) => c.id === activeProject.clientId)
     : undefined
+  const selectedClient = selectedClientId
+    ? clients.find((c) => c.id === selectedClientId)
+    : undefined
 
   const toastOverlay =
     toasts.length > 0 ? (
@@ -260,12 +265,34 @@ export default function App(): React.ReactElement {
                       {activeProject.name}
                     </span>
                     {activeClient && (
-                      <span className="text-[12px] text-zinc-400 truncate hidden md:inline">
+                      <button
+                        type="button"
+                        onClick={() => openClient(activeClient.id)}
+                        title="打开该客户全页档案"
+                        className="app-no-drag text-[12px] text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300 truncate hidden md:inline transition-colors"
+                      >
                         · {activeClient.name}
-                      </span>
+                      </button>
                     )}
                     <span className="text-[11px] text-zinc-400 shrink-0 hidden lg:inline">
                       · {EVENT_DOMAIN_PRESETS[activeProject.eventType].shortLabel}
+                    </span>
+                  </div>
+                ) : navSection === 'clients' && selectedClient ? (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => openClient(null)}
+                      className="app-no-drag text-[12px] text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors shrink-0 hidden sm:inline"
+                    >
+                      客户大脑
+                    </button>
+                    <span className="text-zinc-300 dark:text-zinc-600 hidden sm:inline">/</span>
+                    <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {selectedClient.name}
+                    </span>
+                    <span className="text-[11.5px] text-zinc-400 truncate hidden md:inline">
+                      · {selectedClient.industry}
                     </span>
                   </div>
                 ) : (

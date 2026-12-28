@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   Briefcase,
+  Building2,
   CheckCircle2,
   ClipboardList,
   Compass,
@@ -113,6 +114,9 @@ export const AgentLandingView: React.FC = () => {
   const activeThread = agentThreads.find((t) => t.id === activeThreadId) || agentThreads[0]
   const boundProject = activeThread?.projectId
     ? projects.find((p) => p.id === activeThread.projectId) || null
+    : null
+  const boundClient = !boundProject && activeThread?.clientId
+    ? clients.find((c) => c.id === activeThread.clientId) || null
     : null
   const savedThreads = agentThreads.filter((t) => t.messages.length > 0)
 
@@ -356,7 +360,9 @@ export const AgentLandingView: React.FC = () => {
           placeholder={
             boundProject
               ? `围绕「${boundProject.name}」提问或直接操作（改预算/物料/策略/导出），支持 /brief /strategy /execution`
-              : '向 Agent 下达指令：建客户/建项目、贴入 Brief、查改数据或拖入文件'
+              : boundClient
+                ? `围绕「${boundClient.name}」的品牌档案与过往案例提问，或直接粘贴新 Brief`
+                : '向 Agent 下达指令：建客户/建项目、贴入 Brief、查改数据或拖入文件'
           }
           className="w-full px-4 pt-3.5 pb-2 bg-transparent resize-none outline-none text-[14px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 leading-relaxed selectable"
         />
@@ -518,6 +524,17 @@ export const AgentLandingView: React.FC = () => {
               <ArrowRight className="w-3 h-3 opacity-60" />
             </button>
           )}
+          {boundClient && (
+            <button
+              type="button"
+              onClick={() => openClient(boundClient.id)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] text-[11.5px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors shrink-0"
+            >
+              <Building2 className="w-3 h-3" />
+              <span className="max-w-[160px] truncate">{boundClient.name}</span>
+              <ArrowRight className="w-3 h-3 opacity-60" />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -557,7 +574,7 @@ export const AgentLandingView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Cpu className="w-5 h-5 text-[#225d4e] dark:text-emerald-400" />
                 <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                  {boundProject ? boundProject.name : 'AE Studio'}
+                  {boundProject ? boundProject.name : boundClient ? boundClient.name : 'AE Studio'}
                 </h1>
               </div>
               {boundProject && (
@@ -567,6 +584,16 @@ export const AgentLandingView: React.FC = () => {
                   className="inline-flex items-center gap-1 text-[12px] text-zinc-500 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors"
                 >
                   <span>进入项目工作台</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {boundClient && (
+                <button
+                  type="button"
+                  onClick={() => openClient(boundClient.id)}
+                  className="inline-flex items-center gap-1 text-[12px] text-zinc-500 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors"
+                >
+                  <span>返回客户全页档案</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}

@@ -17,38 +17,179 @@ export type AICapability =
   | 'visual_generate'
   | 'execution_plan'
 
-export type AIProviderKind =
-  | 'local-antigravity'
-  | 'local-codex'
-  | 'local-claude-code'
-  | 'local-kimi-code'
-  | 'api-openai-compat'
-  | 'api-anthropic'
-  | 'api-gemini'
-  | 'api-image'
-  | 'builtin-demo'
+export const AIProviderKindSchema = z.enum([
+  'local-antigravity',
+  'local-codex',
+  'local-claude-code',
+  'local-kimi-code',
+  'api-openai-compat',
+  'api-anthropic',
+  'api-gemini',
+  'api-image',
+  'builtin-demo'
+])
+export type AIProviderKind = z.infer<typeof AIProviderKindSchema>
 
-export interface StakeholderProfile {
-  id: string
-  name: string
-  role: string
-  aestheticPref: string
-  coreConcern: string
-}
+export const ClientCooperationStatusSchema = z.enum(['active', 'pitching', 'prospect', 'paused'])
+export type ClientCooperationStatus = z.infer<typeof ClientCooperationStatusSchema>
 
-export interface ClientProfile {
-  id: string
-  name: string
-  industry: string
-  brandTone: string[]
-  visualKeywords: string[]
-  targetAudience: string
-  stakeholders: StakeholderProfile[]
-  redlines: string[]
-  notes: string
-  createdAt: string
-  updatedAt: string
-}
+export const StakeholderDecisionPowerSchema = z.enum([
+  'final',
+  'key_influencer',
+  'executor',
+  'procurement'
+])
+export type StakeholderDecisionPower = z.infer<typeof StakeholderDecisionPowerSchema>
+
+export const StakeholderProfileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: z.string(),
+  aestheticPref: z.string().default(''),
+  coreConcern: z.string().default(''),
+  decisionPower: StakeholderDecisionPowerSchema.optional(),
+  contactInfo: z.string().default(''),
+  communicationStyle: z.string().default(''),
+  taboos: z.string().default('')
+})
+export type StakeholderProfile = z.infer<typeof StakeholderProfileSchema>
+
+export const BrandColorSwatchSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  hex: z.string(),
+  usage: z.string().default('')
+})
+export type BrandColorSwatch = z.infer<typeof BrandColorSwatchSchema>
+
+export const ClientChannelSchema = z.object({
+  id: z.string().min(1),
+  platform: z.string(),
+  handle: z.string(),
+  url: z.string().default('')
+})
+export type ClientChannel = z.infer<typeof ClientChannelSchema>
+
+export const ClientCompetitorSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  positioning: z.string().default(''),
+  note: z.string().default('')
+})
+export type ClientCompetitor = z.infer<typeof ClientCompetitorSchema>
+
+export const ClientReferenceLinkCategorySchema = z.enum([
+  'vi',
+  'brief',
+  'website',
+  'social',
+  'report',
+  'competitor',
+  'other'
+])
+export type ClientReferenceLinkCategory = z.infer<typeof ClientReferenceLinkCategorySchema>
+
+export const ClientReferenceLinkSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  category: ClientReferenceLinkCategorySchema.default('other'),
+  url: z.string().default(''),
+  note: z.string().default(''),
+  addedAt: z.string().default('')
+})
+export type ClientReferenceLink = z.infer<typeof ClientReferenceLinkSchema>
+
+export const ClientCaseOwnershipSchema = z.enum(['ours', 'external', 'inhouse'])
+export type ClientCaseOwnership = z.infer<typeof ClientCaseOwnershipSchema>
+
+export const ClientCaseEventTypeSchema = z.enum(['popup', 'roadshow', 'booth', 'other'])
+export type ClientCaseEventType = z.infer<typeof ClientCaseEventTypeSchema>
+
+export const ClientPastCaseSchema = z.object({
+  id: z.string().min(1),
+  ownership: ClientCaseOwnershipSchema.default('external'),
+  agencyName: z.string().default(''),
+  title: z.string(),
+  eventType: ClientCaseEventTypeSchema.default('popup'),
+  date: z.string().default(''),
+  city: z.string().default(''),
+  venue: z.string().default(''),
+  areaSqm: z.number().nonnegative().optional(),
+  budgetRange: z.string().default(''),
+  themeAndConcept: z.string().default(''),
+  highlights: z.array(z.string()).default([]),
+  weaknesses: z.array(z.string()).default([]),
+  outcomeMetrics: z.string().default(''),
+  clientFeedback: z.string().default(''),
+  takeawaysForUs: z.string().default(''),
+  sourceUrl: z.string().default(''),
+  imageUrl: z.string().default(''),
+  coverFileName: z.string().default(''),
+  localAssetUrl: z.string().default(''),
+  localImagePath: z.string().default(''),
+  linkedProjectId: z.string().optional(),
+  linkedLibraryItemIds: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  rating: z.number().int().min(1).max(5).optional(),
+  createdAt: z.string().default(''),
+  updatedAt: z.string().default('')
+})
+export type ClientPastCase = z.infer<typeof ClientPastCaseSchema>
+
+export const ClientRecommendedThemeSchema = z.object({
+  title: z.string(),
+  eventType: EventTypeSchema.default('popup'),
+  angle: z.string(),
+  whyItFits: z.string()
+})
+export type ClientRecommendedTheme = z.infer<typeof ClientRecommendedThemeSchema>
+
+export const ClientBrandAnalysisSchema = z.object({
+  generatedAt: z.string(),
+  providerUsed: AIProviderKindSchema.default('builtin-demo'),
+  focusInstruction: z.string().default(''),
+  executiveSummary: z.string(),
+  brandPatternInsights: z.array(z.string()).default([]),
+  whatWorked: z.array(z.string()).default([]),
+  pitfallsAndSaturation: z.array(z.string()).default([]),
+  opportunityGaps: z.array(z.string()).default([]),
+  budgetAndExecutionAdvice: z.array(z.string()).default([]),
+  stakeholderPitchStrategy: z.array(z.string()).default([]),
+  competitorDiffHints: z.array(z.string()).default([]),
+  recommendedNextThemes: z.array(ClientRecommendedThemeSchema).default([])
+})
+export type ClientBrandAnalysis = z.infer<typeof ClientBrandAnalysisSchema>
+
+export const ClientProfileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  englishName: z.string().default(''),
+  industry: z.string(),
+  brandTier: z.string().default(''),
+  cooperationStatus: ClientCooperationStatusSchema.default('active'),
+  positioning: z.string().default(''),
+  coreProducts: z.array(z.string()).default([]),
+  brandTone: z.array(z.string()).default([]),
+  visualKeywords: z.array(z.string()).default([]),
+  brandColors: z.array(BrandColorSwatchSchema).default([]),
+  targetAudience: z.string().default(''),
+  preferredEventTypes: z.array(EventTypeSchema).default([]),
+  typicalBudgetRange: z.string().default(''),
+  preferredCities: z.array(z.string()).default([]),
+  preferredVenues: z.array(z.string()).default([]),
+  channels: z.array(ClientChannelSchema).default([]),
+  competitors: z.array(ClientCompetitorSchema).default([]),
+  referenceLinks: z.array(ClientReferenceLinkSchema).default([]),
+  stakeholders: z.array(StakeholderProfileSchema).default([]),
+  redlines: z.array(z.string()).default([]),
+  approvalFlow: z.string().default(''),
+  notes: z.string().default(''),
+  pastCases: z.array(ClientPastCaseSchema).default([]),
+  brandAnalysis: ClientBrandAnalysisSchema.nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string()
+})
+export type ClientProfile = z.infer<typeof ClientProfileSchema>
 
 export interface BriefAttachment {
   id: string
@@ -784,4 +925,40 @@ export interface PickedBriefFile {
   name: string
   path: string
   ext: string
+}
+
+export const ClientMediaUploadBytesSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('bytes'), bytes: libraryImageBytes }),
+  z.object({ mode: z.literal('native') })
+])
+export type ClientMediaUploadBytesInput = z.infer<typeof ClientMediaUploadBytesSchema>
+
+export interface ClientMediaResult {
+  canceled?: boolean
+  coverFileName?: string
+  localAssetUrl?: string
+  localImagePath?: string
+}
+
+export interface ClientCaseUrlFetchResult {
+  preview: WebClipResult
+  coverFileName: string
+  localAssetUrl: string
+  localImagePath: string
+}
+
+export const AnalyzeClientInputSchema = z.object({
+  clientId: z.string().min(1),
+  instruction: z.string().max(4000).optional(),
+  providerOverride: AIProviderKindSchema.optional(),
+  modelOverride: z.string().max(120).optional(),
+  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']).optional()
+})
+export type AnalyzeClientInput = z.infer<typeof AnalyzeClientInputSchema>
+
+export interface AnalyzeClientResult {
+  runId: string
+  client: ClientProfile
+  analysis: ClientBrandAnalysis
+  providerUsed: AIProviderKind
 }

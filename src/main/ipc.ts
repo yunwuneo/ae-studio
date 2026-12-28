@@ -7,6 +7,8 @@ import { IPC_CHANNELS } from '../shared/ipc'
 import {
   AddLibraryToProjectInputSchema,
   AgentThreadSchema,
+  AnalyzeClientInputSchema,
+  ClientMediaUploadBytesSchema,
   CreateLibraryFromUrlInputSchema,
   ImportClipboardImageInputSchema,
   LibraryImportDefaultsSchema,
@@ -186,8 +188,74 @@ export function registerIpcHandlers(
   })
 
   ipcMain.handle(IPC_CHANNELS.CLIENT_DELETE, (_evt, clientId: string) => {
-    store.deleteClient(clientId)
+    store.deleteClient(z.string().min(1).parse(clientId))
     return { ok: true }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CLIENT_ANALYZE, async (_evt, input: unknown) => {
+    return aiRuntime.analyzeClient(AnalyzeClientInputSchema.parse(input))
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CLIENT_PICK_CASE_COVER, async () => {
+    const win = getMainWindow()
+    const imageExtensions = [...RASTER_MIME_TYPES.keys()].map((ext) => ext.slice(1))
+    const openOpts: Electron.OpenDialogOptions = {
+      title: '选择过往案例封面图',
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: imageExtensions }]
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, openOpts)
+      : await dialog.showOpenDialog(openOpts)
+    if (result.canceled || !result.filePaths[0]) {
+      return { canceled: true }
+    }
+    const saved = store.saveClientMediaBuffer(readLibraryImageFile(result.filePaths[0]))
+    return { canceled: false, ...saved }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CLIENT_SAVE_CASE_COVER_BYTES, (_evt, rawInput: unknown) => {
+    const input = ClientMediaUploadBytesSchema.parse(rawInput)
+    const buffer = input.mode === 'native' ? readClipboardImage() : Buffer.from(input.bytes)
+    const saved = store.saveClientMediaBuffer(buffer)
+    return { canceled: false, ...saved }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CLIENT_FETCH_CASE_URL, async (_evt, rawUrl: unknown) => {
+    const url = z.string().trim().min(1).max(2048).parse(rawUrl)
+    return store.fetchClientCaseUrl(url)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CLIENT_EXPORT_MARKDOWN, async (_evt, rawClientId: unknown) => {
+    const clientId = z.string().min(1).parse(rawClientId)
+    const client = store.getClient(clientId)
+    if (!client) return { success: false, error: '未找到客户档案' }
+    const win = getMainWindow()
+    const safeSlug =
+      client.name
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'client'
+    const saveOpts: Electron.SaveDialogOptions = {
+      title: '导出客户全案档案与过往案例分析 (.md)',
+      defaultPath: path.join(store.getDataDir(), `${safeSlug}-dossier.md`),
+      filters: [{ name: 'Markdown 文档', extensions: ['md'] }]
+    }
+    const save = win
+      ? await dialog.showSaveDialog(win, saveOpts)
+      : await dialog.showSaveDialog(saveOpts)
+    if (save.canceled || !save.filePath) {
+      return { success: false, canceled: true }
+    }
+    try {
+      const md = store.renderClientMarkdown(clientId)
+      fs.writeFileSync(save.filePath, md, 'utf-8')
+      shell.showItemInFolder(save.filePath)
+      return { success: true, filePath: save.filePath }
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : '导出客户档案失败' }
+    }
   })
 
   ipcMain.handle(IPC_CHANNELS.PROJECT_CREATE, (_evt, input: CreateProjectInput) => {
