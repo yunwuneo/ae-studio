@@ -8,6 +8,13 @@ const api: AEStudioAPI = {
   getWorkspaceState: () => ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_GET_STATE),
   saveClient: (client) => ipcRenderer.invoke(IPC_CHANNELS.CLIENT_SAVE, client),
   deleteClient: (clientId) => ipcRenderer.invoke(IPC_CHANNELS.CLIENT_DELETE, clientId),
+  analyzeClient: (input) => ipcRenderer.invoke(IPC_CHANNELS.CLIENT_ANALYZE, input),
+  pickClientCaseCover: () => ipcRenderer.invoke(IPC_CHANNELS.CLIENT_PICK_CASE_COVER),
+  saveClientCaseCoverBytes: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CLIENT_SAVE_CASE_COVER_BYTES, input),
+  fetchClientCaseUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.CLIENT_FETCH_CASE_URL, url),
+  exportClientMarkdown: (clientId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CLIENT_EXPORT_MARKDOWN, clientId),
   createProject: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_CREATE, input),
   updateProject: (project) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_UPDATE, project),
   deleteProject: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_DELETE, projectId),

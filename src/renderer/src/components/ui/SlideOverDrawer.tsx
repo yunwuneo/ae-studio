@@ -25,6 +25,14 @@ export const SlideOverDrawer: React.FC<SlideOverDrawerProps> = ({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        document.querySelector('[data-library-overlay]') ||
+        document.querySelector('[data-modal-overlay]')
+      ) {
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose()

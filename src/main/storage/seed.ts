@@ -196,24 +196,90 @@ export function createSeedClients(): ClientProfile[] {
     {
       id: 'client-songjian',
       name: '松间集 SONGJIAN',
+      englishName: 'SONGJIAN Botanicals',
       industry: '东方香氛与生活方式',
+      brandTier: '轻奢设计师品牌（客单价 ¥480–¥1,280）',
+      cooperationStatus: 'active',
+      positioning:
+        '以中国高海拔松林与东方建筑空间为灵感，打造“可步入的当代东方木质气味美学”，区别于传统古风，强调克制、现代与城市情绪疗愈。',
+      coreProducts: ['寒山松雾 EDP', '青苔古寺扩香石', '松烟手霜礼盒', '雪松线香套组'],
       brandTone: ['克制东方', '松木建筑感', '松弛疗愈', '高级质感'],
       visualKeywords: ['原木肌理', '暖白宣纸光', '雾面微水泥', '苔藓深绿', '极简留白'],
+      brandColors: [
+        { id: 'col-sj-1', name: '深松绿', hex: '#225D4E', usage: '品牌主色 / 包装点缀' },
+        { id: 'col-sj-2', name: '暖宣纸白', hex: '#F3EFE6', usage: '空间主底色 / 透光屏风' },
+        { id: 'col-sj-3', name: '浅胡桃木', hex: '#B08D6A', usage: '格栅与陈列桌主材' },
+        { id: 'col-sj-4', name: '冷灰微水泥', hex: '#7A7D79', usage: '地台与石钵肌理' }
+      ],
       targetAudience: '24-36岁一二线城市高审美年轻白领、设计/艺术爱好者、小红书重度种草人群',
+      preferredEventTypes: ['popup', 'roadshow'],
+      typicalBudgetRange: '25–45 万 / 场（不含场租与 KOL）',
+      preferredCities: ['上海静安 / 淮海', '杭州万象城', '成都太古里', '北京三里屯'],
+      preferredVenues: ['高端商圈室内中庭', '历史洋房独栋', '美术馆/买手店联名空间'],
+      channels: [
+        { id: 'ch-sj-1', platform: '小红书', handle: '@松间集SONGJIAN', url: 'https://www.xiaohongshu.com' },
+        { id: 'ch-sj-2', platform: '品牌官网', handle: 'songjian.example.com', url: 'https://example.com' }
+      ],
+      competitors: [
+        {
+          id: 'comp-sj-1',
+          name: '观夏 To Summer',
+          positioning: '头部东方香氛 · 强老洋房庭院叙事',
+          note: '空间投入大、重国风故事，松间集应避开纯复古园林，突出“现代轻建筑感与都市呼吸感”。'
+        },
+        {
+          id: 'comp-sj-2',
+          name: '闻献 DOCUMENTS',
+          positioning: '先锋浓香 · 暗黑雕塑感空间',
+          note: '视觉高度锐利偏冷峻，松间集以温柔自然光与可亲近的松弛疗愈形成明显区隔。'
+        },
+        {
+          id: 'comp-sj-3',
+          name: 'Aesop 伊索',
+          positioning: '全球建筑美学标杆',
+          note: '创始人陈总非常欣赏其克制材质表达与因地制宜的空间逻辑，可作为质感基准参考。'
+        }
+      ],
+      referenceLinks: [
+        {
+          id: 'rl-sj-1',
+          title: '品牌 2026 VI 与空间材质规范摘要',
+          category: 'vi',
+          url: '',
+          note: '严格要求色温 2700K–3000K，禁用亮面烤漆与冷白灯带，字体优先衬线细体。',
+          addedAt: now
+        },
+        {
+          id: 'rl-sj-2',
+          title: '静安嘉里 / 太古里快闪物业进场规范备忘',
+          category: 'brief',
+          url: '',
+          note: '限高 4.0m，B1 级阻燃证明需提前 12 个工作日提交。',
+          addedAt: now
+        }
+      ],
       stakeholders: [
         {
           id: 'st-1',
           name: '林蔚',
           role: '品牌市场总监',
+          decisionPower: 'key_influencer',
+          contactInfo: '微信日常群对接 · 偏好周三下午看方案',
           aestheticPref: '偏爱建筑空间感与温柔自然光，看重打卡成片率',
-          coreConcern: '小红书自然笔记产出量、企微私域拉新与新品试香转化'
+          coreConcern: '小红书自然笔记产出量、企微私域拉新与新品试香转化',
+          communicationStyle: '先看核心概念视觉参考图与 KPI 拆解表，再听细节逻辑',
+          taboos: '反感只谈艺术概念、算不清转化漏斗和人流承载量的空泛提案'
         },
         {
           id: 'st-2',
           name: '陈明轩',
           role: '品牌创始人',
-          aestheticPref: '极度克制，反感廉价网红风与过度霓虹堆砌',
-          coreConcern: '材质工艺不显廉价、快闪气质匹配品牌高端定位'
+          decisionPower: 'final',
+          contactInfo: '仅在比稿终审与打样签字环节露面',
+          aestheticPref: '极度克制，欣赏隈研吾/Aesop 式建筑构造，反感廉价网红风与过度霓虹堆砌',
+          coreConcern: '材质工艺不显廉价、快闪气质匹配品牌高端定位',
+          communicationStyle: '话少直接，会亲自摸材质小样并追问接缝细节',
+          taboos: '最忌讳效果图惊艳但现场用廉价 PVC 贴纸或塑料亚克力敷衍'
         }
       ],
       redlines: [
@@ -221,31 +287,268 @@ export function createSeedClients(): ClientProfile[] {
         '严禁喊麦式促销与低端地推话术，互动必须优雅有仪式感',
         '所有木作与布艺必须符合商场 B1 级阻燃标准'
       ],
+      approvalFlow:
+        '市场总监初审（2天）→ 创始人终审（3天）→ 提前 14 天寄送木纹/微水泥/灯膜色板签字确认；付款通常为 50% 预付款 + 验收后 30 天内结清尾款。',
       notes: '客户对材质小样非常敏感，提案阶段最好提前标明工艺质感参考，进场前需寄送木纹/微水泥色板确认。',
+      pastCases: [
+        {
+          id: 'case-sj-1',
+          ownership: 'ours',
+          agencyName: '我方团队',
+          title: '「听松一隅」杭州万象城春季限时体验亭',
+          eventType: 'popup',
+          date: '2026-04',
+          city: '杭州',
+          venue: '万象城 L1 中庭',
+          areaSqm: 36,
+          budgetRange: '26–29 万',
+          themeAndConcept: '以“折纸屏风 + 实木长凳”围合出半开放式试香茶席，将试香纸升级为特种棉纸松枝书签。',
+          highlights: [
+            '实木科技木皮 + 暖白透光膜质感获得创始人当场好评',
+            '单向试香动线顺畅，10 天企微新增 2,850 人超出 KPI 18%',
+            '所有储物隐藏于长凳底座抽屉，现场无任何纸箱外露'
+          ],
+          weaknesses: [
+            '外立面高度仅 2.8m，在大型挑高中庭 10 米外辨识度偏弱',
+            '周末下午高峰期无独立拍照打卡缓冲带，试香与拍照人群略有交叉'
+          ],
+          outcomeMetrics: '展期 10 天 · 小红书自然笔记 640+ 篇 · 企微拉新 2,850 人 · 现场 GMV ¥19.4 万',
+          clientFeedback: '林蔚对交付稳健度与拉新转化满意，陈总认可工艺细节，但希望下次上海站门头更具建筑雕塑感。',
+          takeawaysForUs: '下次上海核心商圈站应拉高门头视觉体量（3.6–3.8m 镂空格栅）并把核心拍照舱与深度试香桌分流布局。',
+          sourceUrl: '',
+          imageUrl: '',
+          coverFileName: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          linkedLibraryItemIds: [],
+          tags: ['我方标杆', '材质获赞', '高转化', '门头偏低教训'],
+          rating: 4,
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: 'case-sj-2',
+          ownership: 'external',
+          agencyName: '某上海独立创意热店（友商）',
+          title: '「松林盲盒局」成都太古里夏季快闪',
+          eventType: 'popup',
+          date: '2026-08',
+          city: '成都',
+          venue: '远洋太古里西广场',
+          areaSqm: 60,
+          budgetRange: '约 48–55 万',
+          themeAndConcept: '主打巨型充气松果艺术装置 + 扭蛋机抽香氛盲盒，配色偏亮绿与镜面不锈钢。',
+          highlights: [
+            '广场远距离吸睛度极高，首周末社交打卡爆发力强',
+            '扭蛋盲盒机制让路人排长队参与，单日互动量破千'
+          ],
+          weaknesses: [
+            '亮面充气与镜面塑料感偏重，被创始人内部批评“不够克制、像快消网红店”',
+            '扭蛋排队人群堵死试香区域，导致正装转化率远低于预期',
+            '户外防晒与降温预案不足，午后玻璃钢与金属面烫手且现场维护狼狈'
+          ],
+          outcomeMetrics: '小红书笔记 1,100+ 篇（但大量评论称“排队太久”），现场销售转化率偏低',
+          clientFeedback: '市场部认可声量，但老板对品牌调性稀释非常不满，因此秋季上海站换回寻找更懂克制美学的团队。',
+          takeawaysForUs: '千万不要再推充气装置、镜面炫酷风或扭蛋机这类偏快消玩法！要证明“克制东方建筑感同样能做出强出片爆点”。',
+          sourceUrl: 'https://www.digitaling.com',
+          imageUrl: '',
+          coverFileName: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          linkedLibraryItemIds: [],
+          tags: ['别家案例', '调性翻车预警', '排长队拥堵', '高预算'],
+          rating: 3,
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: 'case-sj-3',
+          ownership: 'inhouse',
+          agencyName: '品牌市场部自办',
+          title: '「气味书房」上海安福路买手店联名陈列',
+          eventType: 'other',
+          date: '2025-11',
+          city: '上海',
+          venue: '安福路生活方式买手店',
+          areaSqm: 15,
+          budgetRange: '8–10 万',
+          themeAndConcept: '借势买手店原有木作书架植入新品陈列与周末调香沙龙。',
+          highlights: [
+            '精准触达高净值核心受众，客单成交转化率极高',
+            '现场手工火漆封缄香笺在小红书引发自发晒图'
+          ],
+          weaknesses: [
+            '空间体量太小，破圈声量有限，难以完成季度大型私域拉新指标'
+          ],
+          outcomeMetrics: '周末沙龙场场爆满，客单价 ¥720+，小红书笔记 180 篇',
+          clientFeedback: '客户非常喜欢“火漆封香卡”的手作仪式感，希望放大延续到大型商圈快闪中。',
+          takeawaysForUs: '可将已被验证高好评的“火漆封缄香笺”低成本植入大型快闪的核销环节，兼顾仪式感与出片晒图。',
+          sourceUrl: '',
+          imageUrl: '',
+          coverFileName: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          linkedLibraryItemIds: [],
+          tags: ['品牌自办', '火漆仪式获赞', '高客单'],
+          rating: 4,
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      brandAnalysis: {
+        generatedAt: now,
+        providerUsed: 'builtin-demo',
+        focusInstruction: '',
+        executiveSummary:
+          '松间集 SONGJIAN 处于“既要守住东方建筑高级感，又要冲击核心商圈声量与私域拉新”的关键跃升期。对比我方杭州站与别家成都站案例可见：品牌方已用真金白银验证了“过度网红化/快消装置会激怒创始人，而过于低调的小门头又难撑起商圈破圈声量”。我方拿单的核心护城河是「建筑级克制质感 + 经验证的高效转化动线」。',
+        brandPatternInsights: [
+          '美学基线不可动摇：从杭州站与安福路联名均获好评、成都友商亮面充气装置被否可见，原木肌理 + 宣纸柔光 + 克制留白是创始人的绝对审美锚点。',
+          '预算理性且重视“钱花在刀刃上”：单场主力预算稳定在 25–45 万，反感为噱头花 50 万却换来廉价观感。',
+          '“低门槛入场 + 仪式感实体纪念物”最受客群买单：特种棉纸书签与火漆封香卡在过往两场活动中均实现高留存与自发传播。'
+        ],
+        whatWorked: [
+          '我方杭州站：实木科技木皮 + 隐藏储物 + 单向试香动线，实现 2,850 企微拉新并获老板材质点赞。',
+          '品牌安福路自办：手工火漆封缄香笺仪式感极强，笔记晒图率与客单转化表现亮眼。',
+          '提前寄送材质与灯光色温小样签字机制，有效消除创始人对落地色差的担忧。'
+        ],
+        pitfallsAndSaturation: [
+          '别家成都站雷同与翻车预警：切忌再提充气装置、镜面不锈钢、扭蛋机/盲盒排队等快消网红玩法，已踩创始人审美雷区。',
+          '我方杭州站复盘教训：大中庭场景下门头高度不能低于 3.5m，且核心打卡机位必须与试香长桌动线分离，避免周末拥堵。',
+          '绝对红线：禁止高饱和荧光/塑料质感亚克力，严禁任何低端促销喊麦话术。'
+        ],
+        opportunityGaps: [
+          '升级“可步入的 3.8m 轻建筑感门头 + 微雾光影剧场”：用半透宣纸格栅做到远距离强吸睛，同时 100% 守住东方克制高级感。',
+          '放大安福路已被验证的“火漆封香仪式”，做成 25 秒快节奏标准核销动作，打通小红书打卡与企微留资闭环。',
+          '主动提供一套“高复用模块化巡展”备选方向，帮助市场总监林蔚向老板争取华东多城预算。'
+        ],
+        budgetAndExecutionAdvice: [
+          '30–35 万预算带内，建议将 50%+ 投入外立面格栅门头与打卡舱柔光系统，采用科技木皮 + B1 阻燃夹胶宣纸亚克力替代昂贵全实木，兼顾质感与控本。',
+          '所有商场中庭方案必须前置标注 B1 阻燃、喷淋穿透与冷雾替代 Plan B，减少物业审批返工。'
+        ],
+        stakeholderPitchStrategy: [
+          '面向 **林蔚（市场总监）**：开篇用 1 页讲清 3000 企微与 800 篇小红书笔记的转化漏斗和周末排流测算，解决她的 KPI 焦虑。',
+          '面向 **陈明轩（创始人）**：独立设置「材质工艺与光影对照页」，提案现场直接携带木皮、微水泥与宣纸透光板真实小样建立压倒性信任。'
+        ],
+        competitorDiffHints: [
+          '对比观夏：不做厚重古建庭院复刻，主打“轻盈现代的都市呼吸亭”，成本更低且更契合高端商场中庭。',
+          '对比闻献：用 2700K 暖光宣纸柔光人像打卡机位，打破暗黑冷峻感，让普通路人手机直出大片。'
+        ],
+        recommendedNextThemes: [
+          {
+            title: '雾隐松亭 · 都市造雾感官剧场（静安嘉里升级站）',
+            eventType: 'popup',
+            angle: '3.8m 半透浅木格栅 + 宣纸柔光打卡舱 + 火漆封香核销闭环，把杭州站质感与安福路仪式感融合升级。',
+            whyItFits: '精准修正杭州站门头偏矮问题，正面与别家成都网红风形成高维质感降维打击。'
+          },
+          {
+            title: '一木一境 · 华东三城模块化松林画廊巡展',
+            eventType: 'roadshow',
+            angle: '6 联磁吸木皮铝型材灯箱窗框，首站落地后可装入单车直发杭州/南京/成都复用。',
+            whyItFits: '单站摊薄成本下降约 35%，极具商业说服力，适合作为比稿加分备选策略。'
+          }
+        ]
+      },
       createdAt: now,
       updatedAt: now
     },
     {
       id: 'client-aurora',
       name: '极光智行 AURORA',
+      englishName: 'AURORA Mobility',
       industry: '轻户外新能源出行 / 智能硬件',
+      brandTier: '中高端新锐科技出行（客单价 ¥6,999–¥18,999）',
+      cooperationStatus: 'pitching',
+      positioning:
+        '面向都市探索者的轻量化智能电助力出行工具，融合硬朗工业设计与周末轻户外生活方式，强调“一车穿梭城市与山野”。',
+      coreProducts: ['AURORA X1 碳纤维电助力车', 'Trail Pro 折叠露营拖车', '智能户外电源箱'],
       brandTone: ['轻户外科技', '都市探索', '先锋极简', '模块化实用'],
       visualKeywords: ['拉丝银铝', '冷灰混凝土', '萤火橙点缀', '科技灯带'],
+      brandColors: [
+        { id: 'col-au-1', name: '拉丝银灰', hex: '#D4D8DC', usage: '主体结构铝型材' },
+        { id: 'col-au-2', name: '岩板炭黑', hex: '#1E2124', usage: '工业地台与展具框架' },
+        { id: 'col-au-3', name: '萤火橙', hex: '#F26419', usage: '强视觉点缀与导视标识' }
+      ],
       targetAudience: '25-40岁都市中产、周末露营/骑行爱好者、科技尝鲜人群',
+      preferredEventTypes: ['roadshow', 'booth'],
+      typicalBudgetRange: '40–80 万 / 多城巡展（单站摊薄 12–16 万）',
+      preferredCities: ['上海', '杭州', '苏州', '南京', '宁波'],
+      preferredVenues: ['城市户外广场', '商圈中庭', '户外露营节 / 骑行展会'],
+      channels: [
+        { id: 'ch-au-1', platform: '抖音 / 小红书', handle: '@极光智行AURORA', url: 'https://www.xiaohongshu.com' }
+      ],
+      competitors: [
+        {
+          id: 'comp-au-1',
+          name: '九号 Ninebot / 小牛',
+          positioning: '大众智能两轮巨头',
+          note: '偏潮流年轻街头风，极光智行需要拉开差距，强调轻户外生活方式与工业精工质感。'
+        }
+      ],
+      referenceLinks: [
+        {
+          id: 'rl-au-1',
+          title: '华东五城巡展装车与搭建 SOP 参考',
+          category: 'brief',
+          url: '',
+          note: '要求所有模块可装入 1 辆 9.6 米厢货，单站 6 小时内完成拆装。',
+          addedAt: now
+        }
+      ],
       stakeholders: [
         {
           id: 'st-3',
           name: '周凯',
           role: '区域市场负责人',
+          decisionPower: 'final',
+          contactInfo: '邮件正式提报 + 微信高频沟通',
           aestheticPref: '利落工业设计感，讨厌花哨堆砌',
-          coreConcern: '华东五城巡展复用率、单站装车与搭建工时控制、留资线索成本'
+          coreConcern: '华东五城巡展复用率、单站装车与搭建工时控制、试驾留资线索成本（CPL）',
+          communicationStyle: '数据导向，喜欢看单站折旧表、拆装时间线和留资转化测算',
+          taboos: '最怕“一次性木作浪费”和“户外遇风雨就停摆”的脆弱方案'
         }
       ],
       redlines: [
         '避免传统3C大卖场式的巨幅易拉宝和满屏参数文字',
         '户外站必须前置考虑 6 级防风配重与雨天应急覆盖方案'
       ],
+      approvalFlow: '比稿阶段看重模块化结构图与五城摊薄报价清单，采购比价严格。',
       notes: '五城巡展需要重点评估首站投入 vs 后续四站摊薄成本，提案需给出可拆装模块结构说明。',
+      pastCases: [
+        {
+          id: 'case-au-1',
+          ownership: 'external',
+          agencyName: '某杭州展览工厂团队',
+          title: '2026 上海户外装备展 54㎡ 特装展位',
+          eventType: 'booth',
+          date: '2026-06',
+          city: '上海',
+          venue: '新国际博览中心',
+          areaSqm: 54,
+          budgetRange: '约 24 万',
+          themeAndConcept: '传统桁架喷绘 + 木作展台陈列全系车型，搭配易拉宝参数墙。',
+          highlights: [
+            '现场试骑互动区人流不错，留资扫码拿到 420 条线索'
+          ],
+          weaknesses: [
+            '外观像传统五金/汽配展位，缺乏轻户外科技品牌调性',
+            '撤展后木作全部报废无法复用，周凯对投入产出比极不满意'
+          ],
+          outcomeMetrics: '留资 420 条，展位复盘满意度偏低',
+          clientFeedback: '周凯明确表示接下来五城巡展坚决淘汰传统一次性搭建，要求升级模块化桁架+工业美学展具。',
+          takeawaysForUs: '比稿务必首推“铝型材快装模块 + 荧光橙工业导视 + 防风配重一体化方案”，直接对比一次性搭建给出五城省钱测算！',
+          sourceUrl: '',
+          imageUrl: '',
+          coverFileName: '',
+          localAssetUrl: '',
+          localImagePath: '',
+          linkedLibraryItemIds: [],
+          tags: ['别家案例', '一次性木作被批', '模块化机会'],
+          rating: 2,
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      brandAnalysis: null,
       createdAt: now,
       updatedAt: now
     }

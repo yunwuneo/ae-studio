@@ -1,12 +1,17 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type { EventType } from '@shared/types'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 export const NewProjectModal: React.FC = () => {
-  const { newProjectModalOpen, setNewProjectModalOpen, clients, createProject } =
-    useWorkspaceStore()
+  const {
+    newProjectModalOpen,
+    setNewProjectModalOpen,
+    consumeNewProjectPreset,
+    clients,
+    createProject
+  } = useWorkspaceStore()
 
   const [name, setName] = useState('')
   const [clientId, setClientId] = useState(clients[0]?.id || '')
@@ -18,6 +23,24 @@ export const NewProjectModal: React.FC = () => {
   const [venueType, setVenueType] = useState('商圈室内中庭')
   const [venueAreaSqm, setVenueAreaSqm] = useState(50)
   const [rawBriefText, setRawBriefText] = useState('')
+
+  useEffect(() => {
+    if (!newProjectModalOpen) return
+    const preset = consumeNewProjectPreset()
+    if (preset) {
+      if (preset.name !== undefined) setName(preset.name)
+      if (preset.clientId !== undefined) setClientId(preset.clientId)
+      if (preset.eventType !== undefined) setEventType(preset.eventType)
+      if (preset.city !== undefined) setCity(preset.city)
+      if (preset.venueType !== undefined) setVenueType(preset.venueType)
+      if (preset.venueAreaSqm !== undefined) setVenueAreaSqm(preset.venueAreaSqm)
+      if (preset.budgetMin !== undefined) setBudgetMin(preset.budgetMin)
+      if (preset.budgetMax !== undefined) setBudgetMax(preset.budgetMax)
+      if (preset.rawBriefText !== undefined) setRawBriefText(preset.rawBriefText)
+    } else if (!clientId && clients[0]?.id) {
+      setClientId(clients[0].id)
+    }
+  }, [newProjectModalOpen, consumeNewProjectPreset, clients, clientId])
 
   if (!newProjectModalOpen) return null
 

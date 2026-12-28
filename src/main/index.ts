@@ -8,7 +8,11 @@ import { AIRuntimeService } from './ai/runtime'
 import { registerIpcHandlers } from './ipc'
 import { ResearchService } from './research/research'
 import { RASTER_MIME_TYPES } from './research/safeFetch'
-import { isSinglePathSegment, LIBRARY_ASSET_NAMESPACE } from './storage/libraryFiles'
+import {
+  CLIENT_ASSET_NAMESPACE,
+  isSinglePathSegment,
+  LIBRARY_ASSET_NAMESPACE
+} from './storage/libraryFiles'
 import { LocalWorkspaceStore } from './storage/store'
 
 // Register custom local asset scheme before app.whenReady()
@@ -200,7 +204,7 @@ app.whenReady().then(() => {
       const slug = isLocal ? segments[0] : domainToUnicode(rawHost) || rawHost
       const fileName = segments[isLocal ? 1 : 0]
       if (!isSinglePathSegment(slug) || !isSinglePathSegment(fileName) ||
-          (!isLocal && slug === LIBRARY_ASSET_NAMESPACE)) {
+          (!isLocal && (slug === LIBRARY_ASSET_NAMESPACE || slug === CLIENT_ASSET_NAMESPACE))) {
         return error('Invalid asset path', 400)
       }
       const contentType = RASTER_MIME_TYPES.get(path.extname(fileName).toLowerCase())
@@ -213,7 +217,9 @@ app.whenReady().then(() => {
       if (!stat.isFile()) return error('Asset not found', 404)
       headers.set('Content-Type', contentType)
       headers.set('Content-Length', String(stat.size))
-      if (slug === LIBRARY_ASSET_NAMESPACE) headers.set('Cache-Control', 'private, max-age=86400, immutable')
+      if (slug === LIBRARY_ASSET_NAMESPACE || slug === CLIENT_ASSET_NAMESPACE) {
+        headers.set('Cache-Control', 'private, max-age=86400, immutable')
+      }
       if (request.method === 'HEAD' || stat.size === 0) return new Response(null, { headers })
       const stream = file.createReadStream({ end: stat.size - 1 })
       const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { headers })

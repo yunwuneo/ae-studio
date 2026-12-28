@@ -47,11 +47,12 @@ export interface LiveAgentStatus {
 
 export interface ActiveRunMeta {
   projectId: string | null
+  clientId?: string | null
   capability: AICapability
   title: string
   instruction?: string
   startedAt: string
-  source: 'landing' | 'workspace'
+  source: 'landing' | 'workspace' | 'client'
 }
 
 export type { AgentArtifactLink, AgentChatMessage, AgentThread }
@@ -271,6 +272,7 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   copilotDraftPrompt: string
   commandPaletteOpen: boolean
   newProjectModalOpen: boolean
+  newProjectPreset: Partial<CreateProjectInput> | null
 
   selectedMindmapNodeId: string | null
   selectedSlideId: string | null
@@ -306,6 +308,8 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   clearCopilotDraftPrompt: () => void
   setCommandPaletteOpen: (v: boolean) => void
   setNewProjectModalOpen: (v: boolean) => void
+  openNewProjectModal: (preset?: Partial<CreateProjectInput>) => void
+  consumeNewProjectPreset: () => Partial<CreateProjectInput> | null
   setSelectedMindmapNodeId: (id: string | null) => void
   setSelectedSlideId: (id: string | null) => void
   clearCopilotView: (projectId: string) => void
@@ -320,6 +324,7 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
     eventType?: EventType
   }) => void
   openAgentWithProject: (projectId: string | null, draft?: string) => void
+  openAgentWithClient: (clientId: string, draft?: string) => void
   consumeLandingDraftPrompt: () => string
   sendLandingAgentMessage: (input: {
     text: string
@@ -327,8 +332,10 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
     forceCapability?: AICapability
   }) => Promise<void>
 
-  saveClient: (client: ClientProfile) => Promise<void>
+  saveClient: (client: ClientProfile, opts?: { silent?: boolean }) => Promise<ClientProfile>
   deleteClient: (clientId: string) => Promise<void>
+  analyzeClient: (clientId: string, instruction?: string) => Promise<void>
+  exportClientMarkdown: (clientId: string) => Promise<void>
   createProject: (input: CreateProjectInput, opts?: { silentNav?: boolean }) => Promise<Project>
   updateProject: (project: Project) => Promise<void>
   replaceProjectState: (project: Project) => void
@@ -449,6 +456,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   copilotDraftPrompt: '',
   commandPaletteOpen: false,
   newProjectModalOpen: false,
+  newProjectPreset: null,
 
   selectedMindmapNodeId: null,
   selectedSlideId: null,
@@ -620,7 +628,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ agentDrawerOpen: true, copilotDraftPrompt: prompt ?? '' }),
   clearCopilotDraftPrompt: () => set({ copilotDraftPrompt: '' }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-  setNewProjectModalOpen: (newProjectModalOpen) => set({ newProjectModalOpen }),
+  setNewProjectModalOpen: (newProjectModalOpen) =>
+    set((s) => ({
+      newProjectModalOpen,
+      newProjectPreset: newProjectModalOpen ? s.newProjectPreset : null
+    })),
+  openNewProjectModal: (preset) =>
+    set({ newProjectModalOpen: true, newProjectPreset: preset ?? null }),
+  consumeNewProjectPreset: () => {
+    const preset = get().newProjectPreset
+    if (preset) set({ newProjectPreset: null })
+    return preset
+  },
   setSelectedMindmapNodeId: (selectedMindmapNodeId) => set({ selectedMindmapNodeId }),
   setSelectedSlideId: (selectedSlideId) => set({ selectedSlideId }),
   clearCopilotView: (projectId) =>
@@ -700,6 +719,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return
     }
     const fresh = createEmptyThread({ projectId })
+    set((s) => ({
+      navSection: 'agent',
+      agentDrawerOpen: false,
+      landingDraftPrompt: draft ?? s.landingDraftPrompt,
+      agentThreads: [fresh, ...s.agentThreads].slice(0, 20),
+      activeThreadId: fresh.id
+    }))
+  },
+
+  openAgentWithClient: (clientId, draft) => {
+    const state = get()
+    const current = state.agentThreads.find((t) => t.id === state.activeThreadId)
+    if (current && current.messages.length === 0) {
+      set((s) => ({
+        navSection: 'agent',
+        agentDrawerOpen: false,
+        landingDraftPrompt: draft ?? s.landingDraftPrompt,
+        agentThreads: s.agentThreads.map((t) =>
+          t.id === current.id
+            ? { ...t, projectId: null, clientId, updatedAt: new Date().toISOString() }
+            : t
+        )
+      }))
+      return
+    }
+    const fresh = createEmptyThread({ projectId: null, clientId })
     set((s) => ({
       navSection: 'agent',
       agentDrawerOpen: false,
@@ -1000,7 +1045,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
-  saveClient: async (client) => {
+  saveClient: async (client, opts) => {
     const saved = await window.aeStudio.saveClient(client)
     set((s) => {
       const exists = s.clients.some((c) => c.id === saved.id)
@@ -1010,13 +1055,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           : [saved, ...s.clients]
       }
     })
-    get().notify(`客户「${saved.name}」已保存`, 'success')
+    if (!opts?.silent) {
+      get().notify(`客户「${saved.name}」已保存`, 'success')
+    }
+    return saved
   },
 
   deleteClient: async (clientId) => {
     await window.aeStudio.deleteClient(clientId)
     set((state) => ({
       clients: state.clients.filter((client) => client.id !== clientId),
+      selectedClientId: state.selectedClientId === clientId ? null : state.selectedClientId,
       projects: state.projects.map((project) =>
         project.clientId === clientId ? { ...project, clientId: '' } : project
       ),
@@ -1030,6 +1079,71 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       )
     }))
     get().notify('客户档案已删除', 'info')
+  },
+
+  analyzeClient: async (clientId, instruction) => {
+    if (get().isAgentRunning) return
+    const startedAt = new Date().toISOString()
+    set({
+      isAgentRunning: true,
+      activeRunMeta: {
+        projectId: null,
+        clientId,
+        capability: 'strategy_research',
+        title: '客户全局品牌洞察',
+        instruction: instruction?.trim() || undefined,
+        startedAt,
+        source: 'client'
+      },
+      latestLiveStatus: {
+        phase: 'status',
+        text: '正在汇总客户档案、过往案例与参考资产…',
+        updatedAt: startedAt
+      },
+      liveThinkingBuffer: '',
+      liveChatStreamText: ''
+    })
+    try {
+      const chatRule = get().settings?.routing.agent_chat
+      const res = await window.aeStudio.analyzeClient({
+        clientId,
+        instruction: instruction?.trim() || undefined,
+        providerOverride: chatRule?.primary,
+        modelOverride: chatRule?.modelOverride,
+        reasoningEffort: chatRule?.reasoningEffort
+      })
+      set((s) => ({
+        isAgentRunning: false,
+        activeRunId: null,
+        activeRunMeta: null,
+        latestLiveStatus: null,
+        liveThinkingBuffer: '',
+        liveChatStreamText: '',
+        clients: s.clients.map((c) => (c.id === res.client.id ? res.client : c))
+      }))
+      get().notify(`已完成「${res.client.name}」全局品牌洞察分析`, 'success')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '客户全局分析失败'
+      set({
+        isAgentRunning: false,
+        activeRunId: null,
+        activeRunMeta: null,
+        latestLiveStatus: null,
+        liveThinkingBuffer: '',
+        liveChatStreamText: ''
+      })
+      get().notify(message, 'error')
+    }
+  },
+
+  exportClientMarkdown: async (clientId) => {
+    const result = await window.aeStudio.exportClientMarkdown(clientId)
+    if (result.canceled) return
+    if (result.success) {
+      get().notify(`已导出客户档案：${result.filePath}`, 'success')
+    } else {
+      get().notify(result.error || '导出客户档案失败', 'error')
+    }
   },
 
   createProject: async (input, opts) => {

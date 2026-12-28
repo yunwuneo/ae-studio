@@ -26,8 +26,10 @@ export const CommandPalette: React.FC = () => {
     commandPaletteOpen,
     setCommandPaletteOpen,
     projects,
+    clients,
     activeProjectId,
     selectProject,
+    openClient,
     setNavSection,
     setNewProjectModalOpen,
     setStrategySubView,
@@ -150,10 +152,23 @@ export const CommandPalette: React.FC = () => {
       })
     }
 
+    for (const c of clients) {
+      items.push({
+        id: `cmd-client-${c.id}`,
+        group: '客户大脑',
+        label: c.name,
+        hint: c.industry,
+        icon: <Building2 className="w-3.5 h-3.5" />,
+        action: () => openClient(c.id)
+      })
+    }
+
     return items
   }, [
     activeProjectId,
+    clients,
     exportProject,
+    openClient,
     projects,
     runAgentTask,
     selectProject,

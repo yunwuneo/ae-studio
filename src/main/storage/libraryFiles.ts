@@ -8,6 +8,7 @@ import { LIBRARY_DOCUMENT_MIME_TYPES } from '../parsers/briefParser'
 import type { LibraryAttachment } from '../../shared/types'
 
 export const LIBRARY_ASSET_NAMESPACE = '__library__'
+export const CLIENT_ASSET_NAMESPACE = '__clients__'
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 export type LibraryBucket = LibraryAttachment['storageBucket']
 
