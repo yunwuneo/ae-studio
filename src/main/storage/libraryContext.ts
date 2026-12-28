@@ -104,6 +104,7 @@ export function renderProjectLibraryContextMarkdown(
 }
 
 const limits: Record<AICapability, { count: number; budget: number; row: number }> = {
+  agent_chat: { count: 4, budget: 1400, row: 240 },
   strategy_research: { count: 10, budget: 3600, row: 330 },
   creative_refine: { count: 4, budget: 1600, row: 350 },
   visual_generate: { count: 3, budget: 450, row: 90 },

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { IPC_CHANNELS } from '../shared/ipc'
 import {
   AddLibraryToProjectInputSchema,
+  AgentThreadSchema,
   CreateLibraryFromUrlInputSchema,
   ImportClipboardImageInputSchema,
   LibraryImportDefaultsSchema,
@@ -21,6 +22,7 @@ import {
   type ReferenceCategory,
   type ReferenceItem,
   type RunAgentTaskInput,
+  type SendAgentChatInput,
   type WebReferenceCandidate
 } from '../shared/types'
 import type { AIRuntimeService } from './ai/runtime'
@@ -235,6 +237,35 @@ export function registerIpcHandlers(
     }
   )
 
+  ipcMain.handle(IPC_CHANNELS.PROJECT_PICK_BRIEF_FILES, async () => {
+    const win = getMainWindow()
+    const openOpts: Electron.OpenDialogOptions = {
+      title: '选择客户 Brief 文件',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: 'Brief 文档与图片',
+          extensions: ['txt', 'md', 'docx', 'pptx', 'xlsx', 'pdf', 'csv', 'json', 'png', 'jpg', 'jpeg', 'webp']
+        },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, openOpts)
+      : await dialog.showOpenDialog(openOpts)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true, files: [] }
+    }
+    return {
+      canceled: false,
+      files: result.filePaths.map((filePath) => {
+        const name = path.basename(filePath)
+        const ext = path.extname(name).replace(/^\./, '').toLowerCase()
+        return { name, path: filePath, ext }
+      })
+    }
+  })
+
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, (_evt, settings: AISettings) => {
     return store.updateSettings(settings)
   })
@@ -249,6 +280,48 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.AI_RUN_TASK, async (_evt, input: RunAgentTaskInput) => {
     return aiRuntime.runTask(input)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AI_SEND_CHAT, async (_evt, input: SendAgentChatInput) => {
+    const schema = z.object({
+      message: z.string().trim().min(1).max(20000),
+      projectId: z.string().min(1).optional(),
+      clientId: z.string().min(1).optional(),
+      history: z
+        .array(
+          z.object({
+            role: z.enum(['user', 'assistant']),
+            content: z.string().max(12000)
+          })
+        )
+        .max(20)
+        .optional(),
+      providerOverride: z
+        .enum([
+          'local-antigravity',
+          'local-codex',
+          'local-claude-code',
+          'local-kimi-code',
+          'api-openai-compat',
+          'api-anthropic',
+          'api-gemini',
+          'api-image',
+          'builtin-demo'
+        ])
+        .optional(),
+      modelOverride: z.string().max(120).optional(),
+      reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']).optional()
+    })
+    return aiRuntime.sendChat(schema.parse(input))
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_THREAD_SAVE, (_evt, thread: unknown) => {
+    return store.saveAgentThread(AgentThreadSchema.parse(thread))
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_THREAD_DELETE, (_evt, threadId: string) => {
+    store.deleteAgentThread(z.string().min(1).parse(threadId))
+    return { ok: true }
   })
 
   ipcMain.handle(IPC_CHANNELS.AI_CANCEL_RUN, (_evt, runId: string) => {

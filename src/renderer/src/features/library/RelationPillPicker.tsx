@@ -86,7 +86,7 @@ export function AnchoredPopover({ trigger, width, className, busy = false, onClo
   return createPortal(
     <div
       ref={panel} data-library-popover tabIndex={-1}
-      className={`fixed z-[55] overflow-y-auto rounded-xl shadow-xl outline-none ${SURFACE}`}
+      className={`fixed z-[55] overflow-y-auto rounded-lg shadow-sm outline-none ${SURFACE}`}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return
         if (event.key === 'Escape') {

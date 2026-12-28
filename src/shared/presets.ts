@@ -1,4 +1,11 @@
-import type { AICapability, EventType } from './types'
+import modelsCatalogJson from './models.json'
+import type {
+  AICapability,
+  AIProviderKind,
+  EventType,
+  ProviderModelOption,
+  ReasoningEffort
+} from './types'
 
 export interface EventDomainPreset {
   type: EventType
@@ -128,6 +135,12 @@ export interface CapabilityMeta {
 }
 
 export const AI_CAPABILITY_META: Record<AICapability, CapabilityMeta> = {
+  agent_chat: {
+    key: 'agent_chat',
+    label: 'Agent 自由对话与客策咨询',
+    description: '落地页与侧边协作者对话：Brief 咨询、话术拟定、预算核查与方案比选',
+    recommendedHint: '优先本地 Agent（Antigravity / Codex）或强推理文本 API'
+  },
   brief_decode: {
     key: 'brief_decode',
     label: 'Brief 拆解与缺口分析',
@@ -159,3 +172,64 @@ export const AI_CAPABILITY_META: Record<AICapability, CapabilityMeta> = {
     recommendedHint: '本地 Agent 或强 JSON 稳定性 API'
   }
 }
+
+export const REASONING_EFFORT_OPTIONS: Array<{
+  value: ReasoningEffort
+  label: string
+  shortLabel: string
+}> = [
+  { value: 'low', label: '低', shortLabel: '低' },
+  { value: 'medium', label: '中', shortLabel: '中' },
+  { value: 'high', label: '高', shortLabel: '高' },
+  { value: 'xhigh', label: '极高', shortLabel: '极高' },
+  { value: 'max', label: '最大', shortLabel: '最大' },
+  { value: 'ultra', label: 'Ultra', shortLabel: 'Ultra' }
+]
+
+export interface ProviderCatalogEntry {
+  kind: AIProviderKind
+  shortLabel: string
+  defaultModel: string
+  defaultEffort?: ReasoningEffort
+  supportsEffort: boolean
+  efforts: ReasoningEffort[]
+  models: ProviderModelOption[]
+}
+
+type RawCatalogFile = {
+  version: string
+  providers: Record<
+    AIProviderKind,
+    {
+      shortLabel: string
+      defaultModel: string
+      defaultEffort?: ReasoningEffort
+      supportsEffort: boolean
+      efforts?: ReasoningEffort[]
+      models: ProviderModelOption[]
+    }
+  >
+}
+
+const rawCatalog = modelsCatalogJson as unknown as RawCatalogFile
+
+export const MODELS_CATALOG_VERSION = rawCatalog.version
+
+export const PROVIDER_MODEL_CATALOG: Record<AIProviderKind, ProviderCatalogEntry> = (
+  Object.keys(rawCatalog.providers) as AIProviderKind[]
+).reduce(
+  (acc, kind) => {
+    const entry = rawCatalog.providers[kind]
+    acc[kind] = {
+      kind,
+      shortLabel: entry.shortLabel,
+      defaultModel: entry.defaultModel,
+      defaultEffort: entry.defaultEffort,
+      supportsEffort: entry.supportsEffort,
+      efforts: entry.efforts || [],
+      models: entry.models
+    }
+    return acc
+  },
+  {} as Record<AIProviderKind, ProviderCatalogEntry>
+)

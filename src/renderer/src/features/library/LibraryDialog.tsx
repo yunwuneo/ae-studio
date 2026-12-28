@@ -41,7 +41,7 @@ export function LibraryDialog({ title, onClose, children, lightbox, wide, busy }
         aria-modal="true"
         aria-labelledby={labelId}
         tabIndex={-1}
-        className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-2xl shadow-2xl outline-none ${SURFACE} ${lightbox ? 'max-w-5xl' : wide ? 'max-w-4xl' : 'max-w-2xl'}`}
+        className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-xl shadow-sm outline-none ${SURFACE} ${lightbox ? 'max-w-5xl' : wide ? 'max-w-4xl' : 'max-w-2xl'}`}
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.nativeEvent.isComposing) return
           if (event.key === 'Escape' && !document.querySelector('[data-library-popover]')) {

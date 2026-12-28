@@ -271,7 +271,7 @@ export function LibraryView() {
   return (
     <div
       ref={root}
-      className="relative flex h-full overflow-hidden bg-[#F7F7F5] dark:bg-[#141518]"
+      className="relative flex h-full overflow-hidden bg-[#F7F7F5] dark:bg-[#111214]"
       onDragEnter={(event) => {
         if (!event.dataTransfer.types.includes('Files') || overlayOpen()) return
         event.preventDefault()
@@ -294,11 +294,11 @@ export function LibraryView() {
     >
       <div className="min-w-0 flex-1 overflow-y-auto">
         {/* Single Sleek Header Bar (eliminates duplicate page title & 3-row filter wall) */}
-        <header className={`sticky top-0 z-10 border-b bg-white/90 backdrop-blur-md dark:bg-[#17181C]/95 ${DIVIDER}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5">
+        <header className={`sticky top-0 z-10 border-b bg-white/85 backdrop-blur-md dark:bg-[#141518]/95 ${DIVIDER}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2">
             {/* Left: Clean Scope Switcher */}
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5 dark:bg-white/[0.07]" role="group" aria-label="来源范围">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="inline-flex rounded-lg bg-black/[0.045] p-0.5 dark:bg-white/[0.06]" role="group" aria-label="来源范围">
                 {(
                   [
                     { key: 'all', label: '全部', count: entries.length },
@@ -311,21 +311,17 @@ export function LibraryView() {
                     type="button"
                     aria-pressed={filters.scope === key}
                     onClick={() => setFilters((c) => ({ ...c, scope: key }))}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] whitespace-nowrap transition-all ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors ${
                       filters.scope === key
-                        ? 'bg-white font-semibold text-zinc-900 shadow-xs dark:bg-[#262830] dark:text-zinc-100'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                        ? 'bg-white font-medium text-zinc-900 dark:bg-[#23252B] dark:text-zinc-100'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
                     }`}
                   >
                     <span>{label}</span>
-                    <span className="text-[10.5px] font-mono opacity-65">{count}</span>
+                    <span className="text-[11px] tabular-nums opacity-60">{count}</span>
                   </button>
                 ))}
               </div>
-
-              <span className="text-[11.5px] text-zinc-400 hidden xl:inline">
-                支持 {shortcut(platform, 'V')} 粘贴截图 / 链接或拖拽归档
-              </span>
             </div>
 
             {/* Right: Search + Star + Collapsible Filter Trigger + Primary CTA */}

@@ -1,6 +1,6 @@
 # AE Studio — 开发与协作规范（AGENTS.md）
 
-本文档定义 **AE Studio** 项目的工程上下文、专属架构边界、构建验证约定，以及按需加载的在线通用规范与可选运维文档查询方式。所有参与本项目开发的 Agent 均须遵循本文档；涉及产品需求与详细架构设计时，请参阅 `docs/PRD.md` 与 `docs/ARCHITECTURE.md`。
+本文档定义 **AE Studio** 项目的工程上下文、专属架构边界、构建验证约定，以及按需加载的在线通用规范与可选运维文档查询方式。所有参与本项目开发的 Agent 均须遵循本文档；涉及产品需求、架构设计与界面交互规范时，请参阅 `docs/PRD.md`、`docs/ARCHITECTURE.md` 与 `docs/UI_UX_GUIDELINES.md`。
 
 ---
 
@@ -32,7 +32,7 @@ AE Studio 是面向线下活动广告 AE（快闪空间 / 路演巡展 / 小型�
 
 - **进程隔离与 IPC 契约**：严格维护 Electron 进程隔离（`contextIsolation`、`contextBridge`），所有跨进程通信必须通过 `src/shared/ipc.ts` 与 `src/preload/index.ts` 定义类型安全契约。
 - **结构化输出与存储安全**：AI 结构化输出须遵守 `src/shared/types.ts` 的 Zod Schema 与容错归一化约束；涉及 AI Runtime 路由、本地存储格式（原子写入 / `.ae-context/`）或安全权限（`ae-asset://` 协议、凭据存储）变更时须进行严格评审。
-- **界面与跨平台体验**：前端界面保持 macOS HIG 原生质感，兼顾浅色/深色主题与 Windows 兼容。
+- **界面与跨平台体验**：所有 UI 与交互改动必须严格遵守 [`docs/UI_UX_GUIDELINES.md`](docs/UI_UX_GUIDELINES.md)（Agent-First 落地页、一屏锁死布局、唯一 Primary CTA、反“万物皆卡片”、右侧抽屉渐进式披露、视觉去 AI 味红线与 `tabular-nums`），保持 macOS HIG 原生质感，兼顾浅色/深色主题与 Windows 兼容。
 
 ### 1.3 常用开发与验证命令
 

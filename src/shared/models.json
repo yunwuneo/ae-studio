@@ -1,0 +1,191 @@
+{
+  "version": "2026-12",
+  "description": "AE Studio 模型回退清单：优先实时抓取本机 Harness / API 可用模型，抓取失败时回退至此文件。",
+  "providers": {
+    "local-antigravity": {
+      "shortLabel": "Antigravity",
+      "defaultModel": "gemini-4-pro",
+      "defaultEffort": "high",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "models": [
+        {
+          "id": "gemini-4-pro",
+          "label": "Gemini 4 Pro",
+          "defaultEffort": "high",
+          "efforts": ["low", "medium", "high", "xhigh"]
+        },
+        {
+          "id": "gemini-4-flash",
+          "label": "Gemini 4 Flash",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high"]
+        },
+        {
+          "id": "claude-opus-4.6",
+          "label": "Claude Opus 4.6",
+          "defaultEffort": "high",
+          "efforts": ["low", "medium", "high", "xhigh"]
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "label": "Claude Sonnet 4.6",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high"]
+        },
+        {
+          "id": "auto",
+          "label": "自动默认"
+        }
+      ]
+    },
+    "local-codex": {
+      "shortLabel": "Codex",
+      "defaultModel": "gpt-6.2-sol",
+      "defaultEffort": "medium",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high", "xhigh", "max"],
+      "models": [
+        {
+          "id": "gpt-6.2-sol",
+          "label": "GPT-6.2-Sol",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "label": "GPT-6.2-Astra",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "label": "GPT-6.1 Terra",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+        },
+        {
+          "id": "gpt-6-sol",
+          "label": "GPT-6-Sol",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high", "xhigh", "max"]
+        },
+        {
+          "id": "auto",
+          "label": "自动默认"
+        }
+      ]
+    },
+    "local-claude-code": {
+      "shortLabel": "Claude Code",
+      "defaultModel": "claude-opus-4.6",
+      "defaultEffort": "high",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "models": [
+        {
+          "id": "claude-opus-4.6",
+          "label": "Claude Opus 4.6",
+          "defaultEffort": "high",
+          "efforts": ["low", "medium", "high", "xhigh"]
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "label": "Claude Sonnet 4.6",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high"]
+        },
+        {
+          "id": "claude-haiku-4.5",
+          "label": "Claude Haiku 4.5",
+          "defaultEffort": "low",
+          "efforts": ["low", "medium"]
+        },
+        {
+          "id": "auto",
+          "label": "自动默认"
+        }
+      ]
+    },
+    "local-kimi-code": {
+      "shortLabel": "Kimi Code",
+      "defaultModel": "kimi-k2.5",
+      "defaultEffort": "medium",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high"],
+      "models": [
+        {
+          "id": "kimi-k2.5",
+          "label": "Kimi K2.5",
+          "defaultEffort": "medium",
+          "efforts": ["low", "medium", "high"]
+        },
+        {
+          "id": "kimi-k2-thinking",
+          "label": "Kimi K2 Thinking",
+          "defaultEffort": "high",
+          "efforts": ["medium", "high"]
+        },
+        {
+          "id": "auto",
+          "label": "自动默认"
+        }
+      ]
+    },
+    "api-openai-compat": {
+      "shortLabel": "OpenAI API",
+      "defaultModel": "gpt-6.2-sol",
+      "defaultEffort": "medium",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "models": [
+        { "id": "gpt-6.2-sol", "label": "GPT-6.2-Sol" },
+        { "id": "gpt-6.2-astra", "label": "GPT-6.2-Astra" },
+        { "id": "gpt-6-sol", "label": "GPT-6-Sol" },
+        { "id": "deepseek-reasoner", "label": "DeepSeek Reasoner" }
+      ]
+    },
+    "api-anthropic": {
+      "shortLabel": "Anthropic",
+      "defaultModel": "claude-sonnet-4.6",
+      "defaultEffort": "medium",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "models": [
+        { "id": "claude-opus-4.6", "label": "Claude Opus 4.6" },
+        { "id": "claude-sonnet-4.6", "label": "Claude Sonnet 4.6" },
+        { "id": "claude-haiku-4.5", "label": "Claude Haiku 4.5" }
+      ]
+    },
+    "api-gemini": {
+      "shortLabel": "Gemini API",
+      "defaultModel": "gemini-4-pro",
+      "defaultEffort": "high",
+      "supportsEffort": true,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "models": [
+        { "id": "gemini-4-pro", "label": "Gemini 4 Pro" },
+        { "id": "gemini-4-flash", "label": "Gemini 4 Flash" }
+      ]
+    },
+    "api-image": {
+      "shortLabel": "生图 API",
+      "defaultModel": "gpt-image-2",
+      "supportsEffort": false,
+      "efforts": [],
+      "models": [
+        { "id": "gpt-image-2", "label": "GPT-Image-2" },
+        { "id": "imagen-4", "label": "Imagen 4" }
+      ]
+    },
+    "builtin-demo": {
+      "shortLabel": "离线推演",
+      "defaultModel": "builtin-local",
+      "supportsEffort": false,
+      "efforts": [],
+      "models": [
+        { "id": "builtin-local", "label": "离线推演" }
+      ]
+    }
+  }
+}

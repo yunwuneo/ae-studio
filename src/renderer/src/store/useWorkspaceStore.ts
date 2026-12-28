@@ -1,22 +1,37 @@
 import { create } from 'zustand'
 import type { LibraryAPI } from '@shared/ipc'
+import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type {
   AICapability,
+  AIProviderKind,
   AISettings,
+  AgentArtifactLink,
+  AgentChatMessage,
+  AgentChatSuggestedAction,
   AgentRunRecord,
   AgentStreamEvent,
+  AgentThread,
   ClientProfile,
   CreateProjectInput,
+  EventType,
   ExecutionSubView,
   LibraryItem,
+  PickedBriefFile,
   Project,
   ProjectStage,
   ProviderDetectionResult,
+  ReasoningEffort,
   RunAgentTaskInput,
   StrategySubView
 } from '@shared/types'
 
-export type NavSection = 'projects' | 'clients' | 'library' | 'settings' | 'project-workspace'
+export type NavSection =
+  | 'agent'
+  | 'projects'
+  | 'clients'
+  | 'library'
+  | 'settings'
+  | 'project-workspace'
 
 export interface ToastItem {
   id: string
@@ -31,11 +46,30 @@ export interface LiveAgentStatus {
 }
 
 export interface ActiveRunMeta {
-  projectId: string
+  projectId: string | null
   capability: AICapability
   title: string
   instruction?: string
   startedAt: string
+  source: 'landing' | 'workspace'
+}
+
+export type { AgentArtifactLink, AgentChatMessage, AgentThread }
+
+function createEmptyThread(opts?: {
+  projectId?: string | null
+  clientId?: string | null
+  eventType?: EventType
+}): AgentThread {
+  return {
+    id: `thread-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: '新对话',
+    projectId: opts?.projectId ?? null,
+    clientId: opts?.clientId ?? null,
+    eventType: opts?.eventType ?? 'popup',
+    messages: [],
+    updatedAt: new Date().toISOString()
+  }
 }
 
 function extractLatestThinkingLine(buffer: string): string {
@@ -53,6 +87,144 @@ function extractLatestThinkingLine(buffer: string): string {
     return `${lines[lines.length - 2]} ${last}`.slice(-100)
   }
   return last.length > 100 ? `…${last.slice(-98)}` : last
+}
+
+function inferProjectSeedFromInput(
+  text: string,
+  files: PickedBriefFile[],
+  fallbackEventType: EventType,
+  clientId: string
+): CreateProjectInput {
+  const cleaned = text.replace(/^\/(?:brief|strategy|execution)\s*/i, '').trim()
+
+  const eventType: EventType = /路演|巡展|多城|roadshow/i.test(cleaned)
+    ? 'roadshow'
+    : /展会|展位|特装|报馆|参展|booth/i.test(cleaned)
+      ? 'booth'
+      : /快闪|pop-?up/i.test(cleaned)
+        ? 'popup'
+        : fallbackEventType
+
+  const cityMatch = cleaned.match(
+    /(上海|北京|深圳|广州|杭州|成都|南京|苏州|武汉|重庆|西安|厦门|长沙|青岛|天津)/
+  )
+  const city = cityMatch?.[1] || '上海'
+
+  const areaMatch = cleaned.match(/(\d{2,4})\s*(?:㎡|平米|平方米|平)/)
+  const venueAreaSqm = areaMatch ? Number(areaMatch[1]) : eventType === 'booth' ? 36 : 50
+
+  let budgetMin = 200000
+  let budgetMax = 350000
+  const rangeMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~～至到]\s*(\d+(?:\.\d+)?)\s*万/)
+  const singleMatch = cleaned.match(/(?:预算|费用|控制在|大约|约)?\s*(\d+(?:\.\d+)?)\s*万/)
+  if (rangeMatch) {
+    const a = Math.round(Number(rangeMatch[1]) * 10000)
+    const b = Math.round(Number(rangeMatch[2]) * 10000)
+    if (a > 0 && b >= a) {
+      budgetMin = a
+      budgetMax = b
+    }
+  } else if (singleMatch) {
+    const val = Math.round(Number(singleMatch[1]) * 10000)
+    if (val > 0) {
+      budgetMin = Math.round(val * 0.8)
+      budgetMax = val
+    }
+  }
+
+  const venueType =
+    eventType === 'booth'
+      ? '展馆特装展位'
+      : eventType === 'roadshow'
+        ? '商圈中庭 / 户外广场'
+        : '商圈室内中庭'
+
+  const firstLine = cleaned
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.length > 0)
+
+  let name = ''
+  if (files[0]?.name) {
+    name = files[0].name.replace(/\.[^.]+$/, '').slice(0, 28)
+  } else if (firstLine) {
+    name = firstLine
+      .replace(/^(?:帮我|请帮我|麻烦|新建|立项|拆解|做个|做一个|接了一个|客户发来)\s*/g, '')
+      .replace(/[。！？，,；;].*$/, '')
+      .trim()
+      .slice(0, 26)
+  }
+  if (!name || name.length < 3) {
+    name = `${city}${EVENT_DOMAIN_PRESETS[eventType].shortLabel}项目`
+  }
+
+  const target = new Date()
+  target.setDate(target.getDate() + 45)
+  const targetDate = target.toISOString().slice(0, 10)
+
+  return {
+    name,
+    clientId,
+    eventType,
+    city,
+    targetDate,
+    budgetMin,
+    budgetMax,
+    venueType,
+    venueAreaSqm,
+    rawBriefText: cleaned
+  }
+}
+
+function shouldAutoCreateProjectFromMessage(
+  text: string,
+  files: PickedBriefFile[],
+  forceCapability?: AICapability
+): boolean {
+  if (files.length > 0) return true
+  if (forceCapability === 'brief_decode') return true
+  if (/^\/brief\b/i.test(text.trim())) return true
+  const cleaned = text.trim()
+  const hasEventSignal =
+    /(快闪|pop-?up|路演|巡展|展会|展位|特装|brief|需求书|活动方案)/i.test(cleaned) &&
+    /(预算|万|㎡|平米|场地|拆解|立项|新建|城市|上海|北京|深圳|广州|杭州|成都)/.test(cleaned)
+  return hasEventSignal || cleaned.length >= 110
+}
+
+function buildArtifactForCapability(project: Project, capability: AICapability): AgentArtifactLink {
+  if (capability === 'brief_decode') {
+    const gaps = project.brief.decoded?.missingGaps.length ?? 0
+    const qs = project.brief.alignmentQuestions.length
+    return {
+      projectId: project.id,
+      projectName: project.name,
+      stage: 'brief',
+      title: 'Brief 结构化拆解完成',
+      meta: `${qs} 项对齐追问 · ${gaps} 项信息缺口`,
+      ctaLabel: '进入 Brief 对齐'
+    }
+  }
+  if (capability === 'strategy_research' || capability === 'creative_refine') {
+    const primary = project.strategies.find((s) => s.isPrimary) || project.strategies[0]
+    return {
+      projectId: project.id,
+      projectName: project.name,
+      stage: 'strategy',
+      title: primary ? `主推：${primary.title}` : '策略创意已更新',
+      meta: `${project.strategies.length} 套方向 · ${project.deckSlides.length} 页 PPT`,
+      ctaLabel: '进入策略工坊'
+    }
+  }
+  const minSum = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMin, 0)
+  const maxSum = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMax, 0)
+  return {
+    projectId: project.id,
+    projectName: project.name,
+    stage: 'execution',
+    title: '报价与物料台账已生成',
+    meta: `¥${(minSum / 10000).toFixed(1)}–${(maxSum / 10000).toFixed(1)}万 · ${project.execution.materials.length} 项物料`,
+    ctaLabel: '查看报价与物料'
+  }
 }
 
 export interface LibraryNavContext {
@@ -103,11 +275,18 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   selectedMindmapNodeId: string | null
   selectedSlideId: string | null
 
+  // Agent-first landing threads
+  agentThreads: AgentThread[]
+  activeThreadId: string
+  agentHistoryDrawerOpen: boolean
+  landingDraftPrompt: string
+
   isAgentRunning: boolean
   activeRunId: string | null
   activeRunMeta: ActiveRunMeta | null
   latestLiveStatus: LiveAgentStatus | null
   liveThinkingBuffer: string
+  liveChatStreamText: string
   copilotClearedAt: Record<string, string>
   toasts: ToastItem[]
 
@@ -131,15 +310,38 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   setSelectedSlideId: (id: string | null) => void
   clearCopilotView: (projectId: string) => void
 
+  startNewAgentThread: (opts?: { projectId?: string | null; clientId?: string | null }) => void
+  selectAgentThread: (threadId: string) => void
+  deleteAgentThread: (threadId: string) => Promise<void>
+  setAgentHistoryDrawerOpen: (v: boolean) => void
+  updateActiveThreadContext: (patch: {
+    projectId?: string | null
+    clientId?: string | null
+    eventType?: EventType
+  }) => void
+  openAgentWithProject: (projectId: string | null, draft?: string) => void
+  consumeLandingDraftPrompt: () => string
+  sendLandingAgentMessage: (input: {
+    text: string
+    files?: PickedBriefFile[]
+    forceCapability?: AICapability
+  }) => Promise<void>
+
   saveClient: (client: ClientProfile) => Promise<void>
   deleteClient: (clientId: string) => Promise<void>
-  createProject: (input: CreateProjectInput) => Promise<Project>
+  createProject: (input: CreateProjectInput, opts?: { silentNav?: boolean }) => Promise<Project>
   updateProject: (project: Project) => Promise<void>
   replaceProjectState: (project: Project) => void
   deleteProject: (projectId: string) => Promise<void>
   updateSettings: (settings: AISettings) => Promise<void>
+  setActiveAgentModel: (patch: {
+    provider?: AIProviderKind
+    model?: string
+    effort?: ReasoningEffort
+  }) => Promise<void>
 
   runAgentTask: (input: RunAgentTaskInput) => Promise<void>
+  sendCopilotChat: (projectId: string, message: string) => Promise<void>
   cancelActiveRun: () => Promise<void>
   pushStreamEvent: (evt: AgentStreamEvent) => void
 
@@ -149,9 +351,13 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
 }
 
 function applyLibraryItems(items: LibraryItem[]) {
-  if (items.length) useWorkspaceStore.setState((state) => ({
-    libraryItems: upsertLibraryItems(state.libraryItems, items.filter(({ id }) => !state.deletedLibraryIds.has(id)))
-  }))
+  if (items.length)
+    useWorkspaceStore.setState((state) => ({
+      libraryItems: upsertLibraryItems(
+        state.libraryItems,
+        items.filter(({ id }) => !state.deletedLibraryIds.has(id))
+      )
+    }))
 }
 
 async function applyLibraryItem(result: Promise<LibraryItem>): Promise<LibraryItem> {
@@ -164,7 +370,9 @@ function dropLibraryLink(project: Project, itemId: string): Project {
   if (!project.references.some((ref) => ref.libraryItemId === itemId)) return project
   return {
     ...project,
-    references: project.references.map((ref) => ref.libraryItemId === itemId ? { ...ref, libraryItemId: undefined } : ref)
+    references: project.references.map((ref) =>
+      ref.libraryItemId === itemId ? { ...ref, libraryItemId: undefined } : ref
+    )
   }
 }
 
@@ -173,10 +381,15 @@ function patchLibraryItem(item: LibraryItem): void {
     if (state.deletedLibraryIds.has(item.id)) return state
     const previous = state.libraryItems.find(({ id }) => id === item.id)
     if (!previous || previous.updatedAt > item.updatedAt) return state
-    const removed = new Set(previous.linkedProjectIds.filter((id) => !item.linkedProjectIds.includes(id)))
+    const removed = new Set(
+      previous.linkedProjectIds.filter((id) => !item.linkedProjectIds.includes(id))
+    )
     return {
-      libraryItems: state.libraryItems.map((entry) => entry === previous ? item : entry),
-      projects: removed.size ? state.projects.map((project) => removed.has(project.id) ? dropLibraryLink(project, item.id) : project)
+      libraryItems: state.libraryItems.map((entry) => (entry === previous ? item : entry)),
+      projects: removed.size
+        ? state.projects.map((project) =>
+            removed.has(project.id) ? dropLibraryLink(project, item.id) : project
+          )
         : state.projects
     }
   })
@@ -193,7 +406,7 @@ function applyProjectAndLibraryItem(project: Project, item: LibraryItem, creates
     if (state.deletedLibraryIds.has(item.id)) return state
     if (!createsItem && !state.libraryItems.some(({ id }) => id === item.id)) return state
     return {
-      projects: state.projects.map((entry) => entry.id === project.id ? project : entry),
+      projects: state.projects.map((entry) => (entry.id === project.id ? project : entry)),
       libraryItems: upsertLibraryItems(state.libraryItems, [item])
     }
   })
@@ -209,6 +422,8 @@ function resolveProjectWrite(project: Project | undefined): Project | undefined 
   }
 }
 
+const initialThread = createEmptyThread()
+
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   initialized: false,
   platform: 'darwin',
@@ -221,11 +436,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   recentRuns: [],
   detections: [],
 
-  navSection: 'project-workspace',
+  navSection: 'agent',
   libraryNavContext: null,
   selectedClientId: null,
   activeProjectId: null,
-  activeStage: 'strategy',
+  activeStage: 'brief',
   strategySubView: 'directions',
   executionSubView: 'budget',
 
@@ -238,11 +453,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   selectedMindmapNodeId: null,
   selectedSlideId: null,
 
+  agentThreads: [initialThread],
+  activeThreadId: initialThread.id,
+  agentHistoryDrawerOpen: false,
+  landingDraftPrompt: '',
+
   isAgentRunning: false,
   activeRunId: null,
   activeRunMeta: null,
   latestLiveStatus: null,
   liveThinkingBuffer: '',
+  liveChatStreamText: '',
   copilotClearedAt: {},
   toasts: [],
 
@@ -253,6 +474,74 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       window.aeStudio.detectProviders()
     ])
     const firstProject = snapshot.projects[0] || null
+    const freshThread = createEmptyThread()
+    const persistedThreads = (snapshot.agentThreads || []).filter((t) => t.messages.length > 0)
+
+    // Reconcile stale chat routing model/provider against live detected harnesses
+    // (including migrating legacy effort-suffixed model IDs like "Gemini Neon (High)")
+    let reconciledSettings = snapshot.settings
+    const chatRule = reconciledSettings.routing.agent_chat
+    if (chatRule) {
+      const curDet = detections.find((d) => d.kind === chatRule.primary)
+      const fallbackDet =
+        detections.find((d) => d.category === 'local-agent' && d.available) ||
+        detections.find((d) => d.available)
+      const targetDet = curDet?.available ? curDet : fallbackDet
+      if (targetDet) {
+        const models = targetDet.models || []
+        const rawOverride = chatRule.modelOverride || ''
+        const suffixMatch = rawOverride.match(
+          /\s*\((low|medium|med|high|xhigh|extra\s*high|extra|max|ultra)\)\s*$/i
+        )
+        const baseOverride = suffixMatch
+          ? rawOverride.slice(0, suffixMatch.index).trim()
+          : rawOverride
+        const rawEffortWord = suffixMatch?.[1]?.toLowerCase()
+        const extractedEffort: ReasoningEffort | undefined =
+          rawEffortWord === 'med'
+            ? 'medium'
+            : rawEffortWord === 'extra' || rawEffortWord === 'extra high'
+              ? 'xhigh'
+              : (rawEffortWord as ReasoningEffort | undefined)
+
+        const matchedModel = models.find(
+          (m) =>
+            m.id.toLowerCase() === rawOverride.toLowerCase() ||
+            m.id.toLowerCase() === baseOverride.toLowerCase() ||
+            m.label.toLowerCase() === baseOverride.toLowerCase()
+        )
+        const nextPrimary = targetDet.kind
+        const nextModel = matchedModel?.id || targetDet.defaultModel || models[0]?.id
+        const modelEfforts = matchedModel?.efforts
+        const candidateEffort = extractedEffort || chatRule.reasoningEffort
+        const nextEffort =
+          modelEfforts && modelEfforts.length === 0
+            ? undefined
+            : candidateEffort && (!modelEfforts || modelEfforts.includes(candidateEffort))
+              ? candidateEffort
+              : matchedModel?.defaultEffort || targetDet.defaultEffort
+
+        if (
+          nextPrimary !== chatRule.primary ||
+          nextModel !== chatRule.modelOverride ||
+          nextEffort !== chatRule.reasoningEffort
+        ) {
+          reconciledSettings = {
+            ...reconciledSettings,
+            routing: {
+              ...reconciledSettings.routing,
+              agent_chat: {
+                ...chatRule,
+                primary: nextPrimary,
+                modelOverride: nextModel,
+                reasoningEffort: nextEffort
+              }
+            }
+          }
+        }
+      }
+    }
+
     set({
       initialized: true,
       platform,
@@ -260,12 +549,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       clients: snapshot.clients,
       projects: snapshot.projects,
       libraryItems: snapshot.libraryItems,
-      settings: snapshot.settings,
+      settings: reconciledSettings,
       recentRuns: snapshot.recentRuns,
+      agentThreads: [freshThread, ...persistedThreads],
+      activeThreadId: freshThread.id,
       detections,
       activeProjectId: firstProject?.id ?? null,
       activeStage: firstProject?.stage ?? 'brief',
-      navSection: firstProject ? 'project-workspace' : 'projects',
+      navSection: 'agent',
       selectedSlideId: firstProject?.deckSlides[0]?.id ?? null
     })
   },
@@ -273,10 +564,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   refreshDetections: async () => {
     const detections = await window.aeStudio.detectProviders()
     set({ detections })
-    get().notify('已完成本机 AI Agent 与 API 状态重新探测', 'info')
+    get().notify('已完成本机 AI Agent 与模型列表刷新', 'info')
   },
 
-  setNavSection: (navSection) => set({ navSection }),
+  setNavSection: (navSection) =>
+    set((s) => ({
+      navSection,
+      selectedClientId: navSection === 'clients' ? null : s.selectedClientId,
+      agentDrawerOpen: navSection === 'agent' ? false : s.agentDrawerOpen
+    })),
+
   openLibrary: (context) => set({ navSection: 'library', libraryNavContext: context ?? null }),
   consumeLibraryNavContext: () => {
     const context = get().libraryNavContext
@@ -303,11 +600,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ activeStage })
     const proj = projects.find((p) => p.id === activeProjectId)
     if (proj && proj.stage !== activeStage) {
-      void get().updateProject({ ...proj, stage: activeStage }).catch((error) => {
-        const current = get().projects.find(({ id }) => id === proj.id)
-        if (get().activeProjectId === proj.id && get().activeStage === activeStage && current) set({ activeStage: current.stage })
-        get().notify(error instanceof Error ? error.message : '无法保存项目阶段', 'error')
-      })
+      void get()
+        .updateProject({ ...proj, stage: activeStage })
+        .catch((error) => {
+          const current = get().projects.find(({ id }) => id === proj.id)
+          if (get().activeProjectId === proj.id && get().activeStage === activeStage && current) {
+            set({ activeStage: current.stage })
+          }
+          get().notify(error instanceof Error ? error.message : '无法保存项目阶段', 'error')
+        })
     }
   },
 
@@ -327,6 +628,378 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       copilotClearedAt: { ...s.copilotClearedAt, [projectId]: new Date().toISOString() }
     })),
 
+  startNewAgentThread: (opts) => {
+    const state = get()
+    const current = state.agentThreads.find((t) => t.id === state.activeThreadId)
+    if (
+      current &&
+      current.messages.length === 0 &&
+      (opts?.projectId === undefined || current.projectId === opts.projectId)
+    ) {
+      set({ navSection: 'agent', agentDrawerOpen: false, agentHistoryDrawerOpen: false })
+      return
+    }
+    const fresh = createEmptyThread({
+      projectId: opts?.projectId ?? null,
+      clientId: opts?.clientId ?? null
+    })
+    set((s) => ({
+      agentThreads: [fresh, ...s.agentThreads.filter((t) => t.messages.length > 0)].slice(0, 50),
+      activeThreadId: fresh.id,
+      navSection: 'agent',
+      agentDrawerOpen: false,
+      agentHistoryDrawerOpen: false
+    }))
+  },
+
+  selectAgentThread: (threadId) => {
+    set({
+      activeThreadId: threadId,
+      navSection: 'agent',
+      agentDrawerOpen: false,
+      agentHistoryDrawerOpen: false
+    })
+  },
+
+  deleteAgentThread: async (threadId) => {
+    await window.aeStudio.deleteAgentThread(threadId)
+    set((s) => {
+      const remaining = s.agentThreads.filter((t) => t.id !== threadId)
+      if (remaining.length === 0) {
+        const fresh = createEmptyThread()
+        return { agentThreads: [fresh], activeThreadId: fresh.id }
+      }
+      const nextActive =
+        s.activeThreadId === threadId ? remaining[0].id : s.activeThreadId
+      return { agentThreads: remaining, activeThreadId: nextActive }
+    })
+  },
+
+  setAgentHistoryDrawerOpen: (agentHistoryDrawerOpen) => set({ agentHistoryDrawerOpen }),
+
+  updateActiveThreadContext: (patch) => {
+    set((s) => ({
+      agentThreads: s.agentThreads.map((t) =>
+        t.id === s.activeThreadId ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t
+      )
+    }))
+  },
+
+  openAgentWithProject: (projectId, draft) => {
+    const state = get()
+    const current = state.agentThreads.find((t) => t.id === state.activeThreadId)
+    if (current && current.messages.length === 0) {
+      set((s) => ({
+        navSection: 'agent',
+        agentDrawerOpen: false,
+        landingDraftPrompt: draft ?? s.landingDraftPrompt,
+        agentThreads: s.agentThreads.map((t) =>
+          t.id === current.id ? { ...t, projectId, updatedAt: new Date().toISOString() } : t
+        )
+      }))
+      return
+    }
+    const fresh = createEmptyThread({ projectId })
+    set((s) => ({
+      navSection: 'agent',
+      agentDrawerOpen: false,
+      landingDraftPrompt: draft ?? s.landingDraftPrompt,
+      agentThreads: [fresh, ...s.agentThreads].slice(0, 20),
+      activeThreadId: fresh.id
+    }))
+  },
+
+  consumeLandingDraftPrompt: () => {
+    const val = get().landingDraftPrompt
+    if (val) set({ landingDraftPrompt: '' })
+    return val
+  },
+
+  sendLandingAgentMessage: async ({ text, files = [], forceCapability }) => {
+    const trimmed = text.trim()
+    if (!trimmed && files.length === 0) return
+    if (get().isAgentRunning) return
+
+    const threadId = get().activeThreadId
+    const thread = get().agentThreads.find((t) => t.id === threadId)
+    if (!thread) return
+
+    const now = new Date().toISOString()
+    const userDisplay = trimmed || `已导入 ${files.map((f) => f.name).join('、')}`
+    const userMsg: AgentChatMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: 'user',
+      content: userDisplay,
+      attachments: files.map((f) => f.name),
+      createdAt: now
+    }
+
+    const appendMessage = (msg: AgentChatMessage, nextProjectId?: string | null): void => {
+      let persisted: AgentThread | null = null
+      set((s) => ({
+        agentThreads: s.agentThreads.map((t) => {
+          if (t.id !== threadId) return t
+          const title =
+            t.messages.length === 0
+              ? userDisplay.replace(/\s+/g, ' ').slice(0, 24)
+              : t.title
+          const updated: AgentThread = {
+            ...t,
+            title,
+            projectId: nextProjectId !== undefined ? nextProjectId : t.projectId,
+            messages: [...t.messages, msg],
+            updatedAt: new Date().toISOString()
+          }
+          persisted = updated
+          return updated
+        })
+      }))
+      if (persisted) {
+        void window.aeStudio.saveAgentThread(persisted).catch(() => undefined)
+      }
+    }
+
+    appendMessage(userMsg)
+
+    const slashMatch = trimmed.match(/^\/(brief|strategy|execution)\b\s*([\s\S]*)$/i)
+    const slashCap: AICapability | undefined =
+      slashMatch?.[1]?.toLowerCase() === 'brief'
+        ? 'brief_decode'
+        : slashMatch?.[1]?.toLowerCase() === 'strategy'
+          ? 'strategy_research'
+          : slashMatch?.[1]?.toLowerCase() === 'execution'
+            ? 'execution_plan'
+            : undefined
+    const effectiveCap = forceCapability ?? slashCap
+    const cleanInstruction = slashMatch ? slashMatch[2].trim() : trimmed
+
+    let targetProjectId = thread.projectId
+    let createdNewProject = false
+
+    try {
+      // Path A: Auto-create project from Brief text or dropped files when no project is bound
+      if (
+        !targetProjectId &&
+        shouldAutoCreateProjectFromMessage(trimmed, files, effectiveCap)
+      ) {
+        const seed = inferProjectSeedFromInput(
+          cleanInstruction,
+          files,
+          thread.eventType,
+          thread.clientId || get().clients[0]?.id || ''
+        )
+        const created = await get().createProject(seed, { silentNav: true })
+        targetProjectId = created.id
+        createdNewProject = true
+        set((s) => ({
+          agentThreads: s.agentThreads.map((t) =>
+            t.id === threadId ? { ...t, projectId: created.id, title: created.name } : t
+          )
+        }))
+      }
+
+      // Attach any dropped/picked files into the target project's brief/ directory
+      if (targetProjectId && files.length > 0) {
+        for (const f of files) {
+          const res = await window.aeStudio.importBriefByPath(targetProjectId, f.path)
+          if (!res.canceled && res.fileName) {
+            const latestProj = get().projects.find((p) => p.id === targetProjectId)
+            if (latestProj) {
+              const mergedText = [latestProj.brief.rawText.trim(), res.extractedText]
+                .filter(Boolean)
+                .join('\n\n')
+              await get().updateProject({
+                ...latestProj,
+                brief: {
+                  ...latestProj.brief,
+                  rawText: mergedText,
+                  attachments: [
+                    ...latestProj.brief.attachments,
+                    {
+                      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      name: res.fileName,
+                      path: res.filePath || '',
+                      ext: f.ext,
+                      addedAt: new Date().toISOString()
+                    }
+                  ]
+                }
+              })
+            }
+          }
+        }
+      }
+
+      // Path B: Run structured stage capability (auto brief_decode for new project, or explicit command)
+      const capToRun: AICapability | undefined = createdNewProject
+        ? 'brief_decode'
+        : targetProjectId && effectiveCap
+          ? effectiveCap
+          : targetProjectId && files.length > 0
+            ? 'brief_decode'
+            : undefined
+
+      if (targetProjectId && capToRun) {
+        const startedAt = new Date().toISOString()
+        const title = getCapabilityActionLabel(capToRun)
+        set({
+          isAgentRunning: true,
+          activeRunMeta: {
+            projectId: targetProjectId,
+            capability: capToRun,
+            title,
+            instruction: cleanInstruction || undefined,
+            startedAt,
+            source: 'landing'
+          },
+          latestLiveStatus: {
+            phase: 'status',
+            text: createdNewProject
+              ? '已自动建项，正在拆解 Brief 与缺口…'
+              : `正在执行「${title}」…`,
+            updatedAt: startedAt
+          },
+          liveThinkingBuffer: '',
+          liveChatStreamText: ''
+        })
+
+        const chatRule = get().settings?.routing.agent_chat
+        const { run, project } = await window.aeStudio.runAgentTask({
+          projectId: targetProjectId,
+          capability: capToRun,
+          instruction: createdNewProject ? undefined : cleanInstruction || undefined,
+          providerOverride: chatRule?.primary,
+          modelOverride: chatRule?.modelOverride,
+          reasoningEffort: chatRule?.reasoningEffort
+        })
+
+        set((s) => ({
+          isAgentRunning: false,
+          activeRunId: null,
+          activeRunMeta: null,
+          latestLiveStatus: null,
+          liveThinkingBuffer: '',
+          liveChatStreamText: '',
+          activeProjectId: project.id,
+          projects: s.projects.map((p) => (p.id === project.id ? project : p)),
+          recentRuns: [run, ...s.recentRuns.filter((r) => r.id !== run.id)].slice(0, 30)
+        }))
+
+        const artifact = buildArtifactForCapability(project, capToRun)
+        const nextAction: AgentChatSuggestedAction[] =
+          capToRun === 'brief_decode'
+            ? [
+                {
+                  label: '直接生成 3 套策略',
+                  kind: 'run_capability',
+                  capability: 'strategy_research',
+                  projectId: project.id
+                }
+              ]
+            : capToRun === 'strategy_research'
+              ? [
+                  {
+                    label: '继续拆解报价与物料',
+                    kind: 'run_capability',
+                    capability: 'execution_plan',
+                    projectId: project.id
+                  }
+                ]
+              : []
+
+        const summaryBody = createdNewProject
+          ? `已为你创建项目 **${project.name}**，并完成首轮 Brief 拆解。${project.brief.decoded?.summary ? `\n\n${project.brief.decoded.summary}` : ''}`
+          : (run.summary || '已完成任务并同步至工作台。').replace(/[（(]引擎：[^）)]+[）)]/g, '').trim()
+
+        appendMessage(
+          {
+            id: `msg-a-${Date.now()}`,
+            role: 'assistant',
+            content: summaryBody,
+            createdAt: new Date().toISOString(),
+            providerUsed: run.providerUsed,
+            artifact,
+            suggestedActions: nextAction
+          },
+          project.id
+        )
+        return
+      }
+
+      // Path C: Conversational Agent Chat (with or without a bound project)
+      const startedAt = new Date().toISOString()
+      set({
+        isAgentRunning: true,
+        activeRunMeta: {
+          projectId: targetProjectId,
+          capability: 'agent_chat',
+          title: 'Agent 对话',
+          instruction: trimmed,
+          startedAt,
+          source: 'landing'
+        },
+        latestLiveStatus: {
+          phase: 'status',
+          text: '正在思考并检索本地上下文…',
+          updatedAt: startedAt
+        },
+        liveThinkingBuffer: '',
+        liveChatStreamText: ''
+      })
+
+      const history = thread.messages.slice(-8).map((m) => ({
+        role: m.role,
+        content: m.content
+      }))
+
+      const chatRule = get().settings?.routing.agent_chat
+      const res = await window.aeStudio.sendAgentChat({
+        message: trimmed,
+        projectId: targetProjectId || undefined,
+        clientId: thread.clientId || undefined,
+        history,
+        providerOverride: chatRule?.primary,
+        modelOverride: chatRule?.modelOverride,
+        reasoningEffort: chatRule?.reasoningEffort
+      })
+
+      set({
+        isAgentRunning: false,
+        activeRunId: null,
+        activeRunMeta: null,
+        latestLiveStatus: null,
+        liveThinkingBuffer: '',
+        liveChatStreamText: ''
+      })
+
+      appendMessage({
+        id: `msg-a-${Date.now()}`,
+        role: 'assistant',
+        content: res.reply,
+        createdAt: new Date().toISOString(),
+        providerUsed: res.providerUsed,
+        suggestedActions: res.suggestedActions
+      })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Agent 执行失败'
+      set({
+        isAgentRunning: false,
+        activeRunId: null,
+        activeRunMeta: null,
+        latestLiveStatus: null,
+        liveThinkingBuffer: '',
+        liveChatStreamText: ''
+      })
+      appendMessage({
+        id: `msg-e-${Date.now()}`,
+        role: 'assistant',
+        content: message,
+        createdAt: new Date().toISOString(),
+        isError: true
+      })
+    }
+  },
+
   saveClient: async (client) => {
     const saved = await window.aeStudio.saveClient(client)
     set((s) => {
@@ -337,31 +1010,40 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           : [saved, ...s.clients]
       }
     })
-    get().notify(`客户档案「${saved.name}」已保存并同步至 Agent 上下文`, 'success')
+    get().notify(`客户「${saved.name}」已保存`, 'success')
   },
 
   deleteClient: async (clientId) => {
     await window.aeStudio.deleteClient(clientId)
     set((state) => ({
       clients: state.clients.filter((client) => client.id !== clientId),
-      projects: state.projects.map((project) => project.clientId === clientId ? { ...project, clientId: '' } : project),
-      libraryItems: state.libraryItems.map((item) => item.linkedClientIds.includes(clientId)
-        ? { ...item, linkedClientIds: item.linkedClientIds.filter((id) => id !== clientId) }
-        : item)
+      projects: state.projects.map((project) =>
+        project.clientId === clientId ? { ...project, clientId: '' } : project
+      ),
+      libraryItems: state.libraryItems.map((item) =>
+        item.linkedClientIds.includes(clientId)
+          ? {
+              ...item,
+              linkedClientIds: item.linkedClientIds.filter((id) => id !== clientId)
+            }
+          : item
+      )
     }))
     get().notify('客户档案已删除', 'info')
   },
 
-  createProject: async (input) => {
+  createProject: async (input, opts) => {
     const created = await window.aeStudio.createProject(input)
     set((s) => ({
       projects: [created, ...s.projects],
       activeProjectId: created.id,
       activeStage: 'brief',
-      navSection: 'project-workspace',
+      navSection: opts?.silentNav ? s.navSection : 'project-workspace',
       newProjectModalOpen: false
     }))
-    get().notify(`已新建项目「${created.name}」`, 'success')
+    if (!opts?.silentNav) {
+      get().notify(`已新建项目「${created.name}」`, 'success')
+    }
     return created
   },
 
@@ -369,30 +1051,35 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const previous = get().projects.find(({ id }) => id === project.id)
     const pending = { ...project }
     set((s) => ({
-      projects: s.projects.map((p) => p.id === project.id ? pending : p)
+      projects: s.projects.map((p) => (p.id === project.id ? pending : p))
     }))
     try {
       const saved = await window.aeStudio.updateProject(pending)
       projectWriteResults.set(pending, { project: saved })
       const links = new Set(saved.references.map((ref) => ref.libraryItemId))
-      const removed = new Set(previous?.references.flatMap(({ libraryItemId }) =>
-        libraryItemId && !links.has(libraryItemId) ? [libraryItemId] : []))
+      const removed = new Set(
+        previous?.references.flatMap(({ libraryItemId }) =>
+          libraryItemId && !links.has(libraryItemId) ? [libraryItemId] : []
+        )
+      )
       set((s) => {
         const displayed = s.projects.find(({ id }) => id === saved.id)
         if (!displayed) return s
         const current = displayed === pending ? saved : displayed
         const currentLinks = new Set(current.references.map((ref) => ref.libraryItemId))
         return {
-          projects: s.projects.map((p) => p === pending ? saved : p),
-          libraryItems: s.libraryItems.map((item) => removed.has(item.id) && !currentLinks.has(item.id)
-            ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== saved.id) }
-            : item)
+          projects: s.projects.map((p) => (p === pending ? saved : p)),
+          libraryItems: s.libraryItems.map((item) =>
+            removed.has(item.id) && !currentLinks.has(item.id)
+              ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== saved.id) }
+              : item
+          )
         }
       })
     } catch (error) {
       projectWriteResults.set(pending, { project: previous })
       const rollback = resolveProjectWrite(previous)
-      if (rollback) set((s) => ({ projects: s.projects.map((p) => p === pending ? rollback : p) }))
+      if (rollback) set((s) => ({ projects: s.projects.map((p) => (p === pending ? rollback : p)) }))
       throw error
     }
   },
@@ -407,22 +1094,30 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     await window.aeStudio.deleteProject(projectId)
     set((s) => {
       const remaining = s.projects.filter((p) => p.id !== projectId)
-      const nextActive = s.activeProjectId === projectId ? remaining[0]?.id ?? null : s.activeProjectId
+      const nextActive =
+        s.activeProjectId === projectId ? remaining[0]?.id ?? null : s.activeProjectId
       return {
         projects: remaining,
-        libraryItems: s.libraryItems.map((item) => item.linkedProjectIds.includes(projectId)
-          ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== projectId) }
-          : item),
+        libraryItems: s.libraryItems.map((item) =>
+          item.linkedProjectIds.includes(projectId)
+            ? { ...item, linkedProjectIds: item.linkedProjectIds.filter((id) => id !== projectId) }
+            : item
+        ),
+        agentThreads: s.agentThreads.map((t) =>
+          t.projectId === projectId ? { ...t, projectId: null } : t
+        ),
         activeProjectId: nextActive,
-        navSection: nextActive ? s.navSection : 'projects'
+        navSection:
+          s.navSection === 'project-workspace' && !nextActive ? 'projects' : s.navSection
       }
     })
     get().notify('项目已删除', 'info')
   },
 
-  saveLibraryItem: (input) => input.id
-    ? applyLibraryPatch(window.aeStudio.saveLibraryItem(input))
-    : applyLibraryItem(window.aeStudio.saveLibraryItem(input)),
+  saveLibraryItem: (input) =>
+    input.id
+      ? applyLibraryPatch(window.aeStudio.saveLibraryItem(input))
+      : applyLibraryItem(window.aeStudio.saveLibraryItem(input)),
 
   deleteLibraryItem: async (itemId) => {
     const result = await window.aeStudio.deleteLibraryItem(itemId)
@@ -436,10 +1131,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     return result
   },
 
-  addLibraryThought: (itemId, content) => applyLibraryPatch(window.aeStudio.addLibraryThought(itemId, content)),
+  addLibraryThought: (itemId, content) =>
+    applyLibraryPatch(window.aeStudio.addLibraryThought(itemId, content)),
   updateLibraryThought: (itemId, thoughtId, content) =>
     applyLibraryPatch(window.aeStudio.updateLibraryThought(itemId, thoughtId, content)),
-  deleteLibraryThought: (itemId, thoughtId) => applyLibraryPatch(window.aeStudio.deleteLibraryThought(itemId, thoughtId)),
+  deleteLibraryThought: (itemId, thoughtId) =>
+    applyLibraryPatch(window.aeStudio.deleteLibraryThought(itemId, thoughtId)),
   previewLibraryUrl: (url) => window.aeStudio.previewLibraryUrl(url),
 
   createLibraryItemFromUrl: async (input) => {
@@ -463,14 +1160,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     applyLibraryItems(result.imported)
     return result
   },
-  importLibraryClipboardImage: (input) => applyLibraryItem(window.aeStudio.importLibraryClipboardImage(input)),
+  importLibraryClipboardImage: (input) =>
+    applyLibraryItem(window.aeStudio.importLibraryClipboardImage(input)),
 
   setLibraryItemCoverDialog: async (itemId) => {
     const result = await window.aeStudio.setLibraryItemCoverDialog(itemId)
     if (!result.canceled) patchLibraryItem(result.item)
     return result
   },
-  setLibraryItemCoverBytes: (input) => applyLibraryPatch(window.aeStudio.setLibraryItemCoverBytes(input)),
+  setLibraryItemCoverBytes: (input) =>
+    applyLibraryPatch(window.aeStudio.setLibraryItemCoverBytes(input)),
   openLibraryItemFile: (itemId, target) => window.aeStudio.openLibraryItemFile(itemId, target),
   revealLibraryItemFile: (itemId, target) => window.aeStudio.revealLibraryItemFile(itemId, target),
   openLibraryFolder: () => window.aeStudio.openLibraryFolder(),
@@ -489,7 +1188,48 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   updateSettings: async (settings) => {
     const saved = await window.aeStudio.updateSettings(settings)
     set({ settings: saved })
-    get().notify('AI 模型与路由配置已保存', 'success')
+    get().notify('设置已保存', 'success')
+  },
+
+  setActiveAgentModel: async (patch) => {
+    const current = get().settings
+    if (!current) return
+    const prevRule = current.routing.agent_chat || {
+      capability: 'agent_chat' as const,
+      primary: 'local-antigravity' as AIProviderKind,
+      fallback: 'local-codex' as AIProviderKind
+    }
+    const nextProvider = patch.provider ?? prevRule.primary
+    const nextSettings: AISettings = {
+      ...current,
+      providers:
+        patch.provider && current.providers[patch.provider]
+          ? {
+              ...current.providers,
+              [patch.provider]: {
+                ...current.providers[patch.provider],
+                enabled: true
+              }
+            }
+          : current.providers,
+      routing: {
+        ...current.routing,
+        agent_chat: {
+          ...prevRule,
+          primary: nextProvider,
+          modelOverride: patch.model !== undefined ? patch.model : prevRule.modelOverride,
+          reasoningEffort:
+            patch.effort !== undefined ? patch.effort : prevRule.reasoningEffort
+        }
+      }
+    }
+    set({ settings: nextSettings })
+    try {
+      const saved = await window.aeStudio.updateSettings(nextSettings)
+      set({ settings: saved })
+    } catch {
+      // keep local state if disk write fails transiently
+    }
   },
 
   runAgentTask: async (input) => {
@@ -502,14 +1242,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         capability: input.capability,
         title,
         instruction: input.instruction?.trim() || undefined,
-        startedAt
+        startedAt,
+        source: 'workspace'
       },
       latestLiveStatus: {
         phase: 'status',
         text: '正在准备项目上下文与 Agent 通道…',
         updatedAt: startedAt
       },
-      liveThinkingBuffer: ''
+      liveThinkingBuffer: '',
+      liveChatStreamText: ''
     })
     try {
       const { run, project } = await window.aeStudio.runAgentTask(input)
@@ -519,13 +1261,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeRunMeta: null,
         latestLiveStatus: null,
         liveThinkingBuffer: '',
+        liveChatStreamText: '',
         projects: s.projects.map((p) => (p.id === project.id ? project : p)),
         recentRuns: [run, ...s.recentRuns.filter((r) => r.id !== run.id)].slice(0, 30),
-        activeStage: s.activeProjectId === project.id &&
+        activeStage:
+          s.activeProjectId === project.id &&
           (input.capability === 'strategy_research' || input.capability === 'execution_plan')
-          ? project.stage : s.activeStage,
-        selectedSlideId: s.activeProjectId === project.id
-          ? project.deckSlides[0]?.id ?? s.selectedSlideId : s.selectedSlideId
+            ? project.stage
+            : s.activeStage,
+        selectedSlideId:
+          s.activeProjectId === project.id
+            ? project.deckSlides[0]?.id ?? s.selectedSlideId
+            : s.selectedSlideId
       }))
       get().notify(run.summary || 'AI 任务执行完成', 'success')
     } catch (err) {
@@ -549,12 +1296,91 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeRunMeta: null,
         latestLiveStatus: null,
         liveThinkingBuffer: '',
+        liveChatStreamText: '',
         recentRuns: [failedRecord, ...s.recentRuns.filter((r) => r.id !== failedRecord.id)].slice(
           0,
           30
         )
       }))
       get().notify(message, 'error')
+    }
+  },
+
+  sendCopilotChat: async (projectId, message) => {
+    const startedAt = new Date().toISOString()
+    set({
+      isAgentRunning: true,
+      activeRunMeta: {
+        projectId,
+        capability: 'agent_chat',
+        title: 'Agent 咨询',
+        instruction: message,
+        startedAt,
+        source: 'workspace'
+      },
+      latestLiveStatus: {
+        phase: 'status',
+        text: '正在分析当前项目上下文…',
+        updatedAt: startedAt
+      },
+      liveThinkingBuffer: '',
+      liveChatStreamText: ''
+    })
+    try {
+      const chatRule = get().settings?.routing.agent_chat
+      const res = await window.aeStudio.sendAgentChat({
+        message,
+        projectId,
+        providerOverride: chatRule?.primary,
+        modelOverride: chatRule?.modelOverride,
+        reasoningEffort: chatRule?.reasoningEffort
+      })
+      const record: AgentRunRecord = {
+        id: res.runId,
+        projectId,
+        capability: 'agent_chat',
+        providerUsed: res.providerUsed,
+        title: 'Agent 咨询',
+        instruction: message,
+        status: 'completed',
+        startedAt,
+        completedAt: new Date().toISOString(),
+        events: [],
+        summary: res.reply
+      }
+      set((s) => ({
+        isAgentRunning: false,
+        activeRunId: null,
+        activeRunMeta: null,
+        latestLiveStatus: null,
+        liveThinkingBuffer: '',
+        liveChatStreamText: '',
+        recentRuns: [record, ...s.recentRuns.filter((r) => r.id !== record.id)].slice(0, 30)
+      }))
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : '对话失败'
+      const record: AgentRunRecord = {
+        id: get().activeRunId || `chat-err-${Date.now()}`,
+        projectId,
+        capability: 'agent_chat',
+        providerUsed: 'builtin-demo',
+        title: 'Agent 咨询',
+        instruction: message,
+        status: errorMessage.includes('中止') ? 'cancelled' : 'failed',
+        startedAt,
+        completedAt: new Date().toISOString(),
+        events: [],
+        errorMessage
+      }
+      set((s) => ({
+        isAgentRunning: false,
+        activeRunId: null,
+        activeRunMeta: null,
+        latestLiveStatus: null,
+        liveThinkingBuffer: '',
+        liveChatStreamText: '',
+        recentRuns: [record, ...s.recentRuns.filter((r) => r.id !== record.id)].slice(0, 30)
+      }))
     }
   },
 
@@ -568,9 +1394,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       activeRunId: null,
       activeRunMeta: null,
       latestLiveStatus: null,
-      liveThinkingBuffer: ''
+      liveThinkingBuffer: '',
+      liveChatStreamText: ''
     })
-    get().notify('已中止当前 AI 任务', 'info')
+    get().notify('已中止当前任务', 'info')
   },
 
   pushStreamEvent: (evt) => {
@@ -591,7 +1418,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           liveThinkingBuffer: '',
           latestLiveStatus: {
             phase: 'tool',
-            text: evt.summary || `正在调用 ${evt.toolName}…`,
+            text: evt.summary || `调用 ${evt.toolName}…`,
             updatedAt: evt.timestamp
           }
         }
@@ -615,7 +1442,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         }
       }
       if (evt.type === 'text_delta') {
-        // Avoid dumping raw JSON tokens or spamming re-renders once output generation starts
+        if (s.activeRunMeta?.capability === 'agent_chat') {
+          return {
+            activeRunId,
+            liveChatStreamText: `${s.liveChatStreamText}${evt.delta}`,
+            latestLiveStatus: {
+              phase: 'generating',
+              text: '正在输出回复…',
+              updatedAt: evt.timestamp
+            }
+          }
+        }
         if (s.latestLiveStatus?.phase === 'generating' && s.activeRunId === activeRunId) {
           return s
         }
@@ -624,7 +1461,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           liveThinkingBuffer: '',
           latestLiveStatus: {
             phase: 'generating',
-            text: '正在整理结构化结果并同步到画布…',
+            text: '正在整理结构化结果…',
             updatedAt: evt.timestamp
           }
         }
@@ -652,7 +1489,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (result.canceled) return
     if (result.success) {
-      get().notify(`导出成功：${result.filePath}`, 'success')
+      get().notify(`已导出：${result.filePath}`, 'success')
     } else {
       get().notify(result.error || '导出失败', 'error')
     }
@@ -663,7 +1500,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((s) => ({ toasts: [...s.toasts, { id, message, tone }] }))
     setTimeout(() => {
       get().dismissToast(id)
-    }, 4200)
+    }, 3800)
   },
 
   dismissToast: (id) => {
@@ -673,14 +1510,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
 export function getCapabilityActionLabel(cap: AICapability): string {
   switch (cap) {
+    case 'agent_chat':
+      return 'Agent 对话'
     case 'brief_decode':
-      return 'AI 拆解 Brief'
+      return '拆解 Brief'
     case 'strategy_research':
-      return '生成多套策略创意'
+      return '生成策略创意'
     case 'creative_refine':
-      return '局部深化节点'
+      return '深化节点'
     case 'visual_generate':
-      return '生成概念氛围图'
+      return '生成概念图'
     case 'execution_plan':
       return '拆解报价与物料'
   }

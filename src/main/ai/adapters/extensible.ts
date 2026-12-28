@@ -1,9 +1,11 @@
 import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
+import { PROVIDER_MODEL_CATALOG } from '../../../shared/presets'
 import type {
   AIProviderKind,
   ProviderDetectionResult,
+  ProviderModelOption,
   ProviderTestResult,
   ProviderUserConfig
 } from '../../../shared/types'
@@ -40,6 +42,7 @@ export class ExtensibleCliAdapter implements AIProviderAdapter {
       }
     }
     const version = await readBinaryVersion(binPath)
+    const fallback = PROVIDER_MODEL_CATALOG[this.kind]
     return {
       kind: this.kind,
       label: this.label,
@@ -47,6 +50,10 @@ export class ExtensibleCliAdapter implements AIProviderAdapter {
       available: true,
       executablePath: binPath,
       version,
+      models: fallback.models,
+      defaultModel: fallback.defaultModel,
+      defaultEffort: fallback.defaultEffort,
+      modelSource: 'fallback',
       statusMessage: version ? `已就绪 (${version})` : '已检测到可执行文件'
     }
   }
@@ -104,7 +111,11 @@ export class ExtensibleCliAdapter implements AIProviderAdapter {
 
     const prompt = `${ctx.systemInstruction}\n\n${ctx.prompt}`
     const extra = splitArgs(ctx.config.extraArgs)
-    const args = extra.length > 0 ? [...extra, prompt] : ['-p', prompt]
+    const modelArgs =
+      ctx.modelOverride && ctx.modelOverride !== 'auto' && !extra.includes('--model')
+        ? ['--model', ctx.modelOverride]
+        : []
+    const args = extra.length > 0 ? [...extra, ...modelArgs, prompt] : [...modelArgs, '-p', prompt]
 
     return new Promise<AdapterRunResult>((resolve, reject) => {
       const child = spawn(binPath, args, {
@@ -158,16 +169,101 @@ export class DirectOpenAICompatAdapter implements AIProviderAdapter {
 
   public async detect(config: ProviderUserConfig): Promise<ProviderDetectionResult> {
     const hasKey = Boolean(config.apiKey && config.apiKey.trim().length > 4)
+    const available = hasKey && config.enabled
+    const fallback = PROVIDER_MODEL_CATALOG[this.kind]
+
+    if (!available) {
+      return {
+        kind: this.kind,
+        label: this.label,
+        category: this.category,
+        available: false,
+        statusMessage: hasKey ? '已填写 Key（未启用）' : '未配置 API Key'
+      }
+    }
+
+    const liveModels = await this.fetchLiveModels(config)
+    const models = liveModels.length > 0 ? liveModels : fallback.models
     return {
       kind: this.kind,
       label: this.label,
       category: this.category,
-      available: hasKey && config.enabled,
-      statusMessage: hasKey
-        ? config.enabled
-          ? `API 已配置 (${config.defaultModel || '默认模型'})`
-          : '已填写 Key（未启用）'
-        : '后备通道：未配置 API Key'
+      available: true,
+      models,
+      defaultModel: config.defaultModel || models[0]?.id || fallback.defaultModel,
+      defaultEffort: fallback.defaultEffort,
+      modelSource: liveModels.length > 0 ? 'live' : 'fallback',
+      statusMessage: `API 已就绪 (${config.defaultModel || models[0]?.id || '默认模型'})`
+    }
+  }
+
+  private async fetchLiveModels(config: ProviderUserConfig): Promise<ProviderModelOption[]> {
+    const apiKey = config.apiKey?.trim()
+    if (!apiKey) return []
+    const baseUrl = (config.baseUrl || '').replace(/\/+$/, '')
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 3200)
+
+    try {
+      if (this.kind === 'api-gemini') {
+        const root = baseUrl || 'https://generativelanguage.googleapis.com'
+        const resp = await fetch(
+          `${root}/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+          { signal: ctrl.signal }
+        )
+        if (!resp.ok) return []
+        const data = (await resp.json()) as {
+          models?: Array<{ name?: string; displayName?: string; supportedGenerationMethods?: string[] }>
+        }
+        return (data.models || [])
+          .filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent'))
+          .slice(0, 20)
+          .map((m) => {
+            const id = String(m.name || '').replace(/^models\//, '')
+            return { id, label: String(m.displayName || id) }
+          })
+          .filter((m) => Boolean(m.id))
+      }
+
+      if (this.kind === 'api-anthropic') {
+        const root = baseUrl || 'https://api.anthropic.com'
+        const resp = await fetch(`${root}/v1/models`, {
+          headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+          signal: ctrl.signal
+        })
+        if (!resp.ok) return []
+        const data = (await resp.json()) as {
+          data?: Array<{ id?: string; display_name?: string }>
+        }
+        return (data.data || [])
+          .slice(0, 20)
+          .map((m) => ({
+            id: String(m.id || ''),
+            label: String(m.display_name || m.id || '')
+          }))
+          .filter((m) => Boolean(m.id))
+      }
+
+      const root = baseUrl || 'https://api.openai.com/v1'
+      const resp = await fetch(`${root}/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: ctrl.signal
+      })
+      if (!resp.ok) return []
+      const data = (await resp.json()) as { data?: Array<{ id?: string }> }
+      return (data.data || [])
+        .map((m) => String(m.id || ''))
+        .filter(
+          (id) =>
+            Boolean(id) &&
+            !/embedding|whisper|tts|moderation|dall-e|audio|transcribe/i.test(id)
+        )
+        .slice(0, 25)
+        .map((id) => ({ id, label: id }))
+    } catch {
+      return []
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -243,7 +339,9 @@ export class DirectOpenAICompatAdapter implements AIProviderAdapter {
     }
 
     const baseUrl = (ctx.config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')
-    const model = ctx.modelOverride || ctx.config.defaultModel || 'gpt-4.1'
+    const resolvedOverride =
+      ctx.modelOverride && ctx.modelOverride !== 'auto' ? ctx.modelOverride : undefined
+    const model = resolvedOverride || ctx.config.defaultModel || 'gpt-4.1'
 
     if (this.kind === 'api-image' || ctx.capability === 'visual_generate') {
       ctx.emit({

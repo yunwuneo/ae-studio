@@ -9,6 +9,7 @@ import {
   ReferenceItemSchema,
   StrategyDirectionSchema,
   TimelineMilestoneSchema,
+  type AgentChatHistoryItem,
   type ClientProfile,
   type Project
 } from '../../shared/types'
@@ -47,6 +48,67 @@ export const CreativeRefineOutputSchema = z.object({
     )
     .default([])
 })
+
+export function buildAgentChatSystemInstruction(
+  project?: Project,
+  client?: ClientProfile,
+  allProjects: Project[] = [],
+  allClients: ClientProfile[] = []
+): string {
+  const lines = [
+    '你是 AE Studio 的资深“客策一体”线下活动 Agent 合伙人，专精快闪 Pop-up、路演巡展与小型展会（参展商）的策略创意、报价核算、工艺落地与客户沟通。',
+    '回复风格要求：直接、克制、可执行，使用简洁 Markdown（要点清单/表格/话术块），严禁寒暄套话，严禁输出原始 JSON 代码块。'
+  ]
+
+  if (project) {
+    const preset = EVENT_DOMAIN_PRESETS[project.eventType]
+    const primaryStrategy = project.strategies.find((s) => s.isPrimary) || project.strategies[0]
+    const budgetMinEst = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMin, 0)
+    const budgetMaxEst = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMax, 0)
+    lines.push(
+      `当前绑定项目：${project.name}（${preset.shortLabel} · ${project.city} · ${project.venueType} ${project.venueAreaSqm}㎡ · 目标预算 ¥${(project.budgetMin / 10000).toFixed(0)}-${(project.budgetMax / 10000).toFixed(0)} 万 · 开展日 ${project.targetDate || '待定'}）。`
+    )
+    if (project.brief.decoded?.summary) {
+      lines.push(`Brief 核心命题：${project.brief.decoded.summary}`)
+    }
+    if (project.brief.alignmentQuestions.length > 0) {
+      const pending = project.brief.alignmentQuestions.filter((q) => q.status === 'pending').length
+      const askClient = project.brief.alignmentQuestions.filter((q) => q.status === 'ask_client').length
+      lines.push(`Brief 对齐状态：${project.brief.isAligned ? '已锁定' : '待锁定'}（待回答 ${pending} 项，待问客户 ${askClient} 项）。`)
+    }
+    if (primaryStrategy) {
+      lines.push(`当前主推策略：${primaryStrategy.title} — ${primaryStrategy.slogan}（空间分区 ${primaryStrategy.spatialZones.length} 个，预算匹配 ${primaryStrategy.budgetFitScore} 分）。`)
+    }
+    if (budgetMaxEst > 0) {
+      lines.push(`当前报价估算：¥${budgetMinEst.toLocaleString()} ~ ¥${budgetMaxEst.toLocaleString()}（${project.execution.materials.length} 项物料，${project.execution.milestones.length} 个倒排节点）。`)
+    }
+    lines.push('工作目录 `.ae-context/` 已同步最新项目上下文、客户档案与参考资料，可按需直接查阅。')
+  } else if (allProjects.length > 0 || allClients.length > 0) {
+    lines.push(
+      `当前为全局工作空间会话：共有 ${allProjects.length} 个活动项目（${allProjects.slice(0, 6).map((p) => `${p.name}[${EVENT_DOMAIN_PRESETS[p.eventType].shortLabel}]`).join('、')}），${allClients.length} 个客户档案（${allClients.slice(0, 6).map((c) => c.name).join('、')}）。`
+    )
+  }
+
+  if (client) {
+    lines.push(
+      `当前关联客户大脑：${client.name}（${client.industry}）｜调性：${client.brandTone.join('、')}｜视觉：${client.visualKeywords.join('、')}｜红线：${client.redlines.join('；')}。`
+    )
+  }
+
+  return lines.join('\n')
+}
+
+export function buildAgentChatPrompt(
+  message: string,
+  history: AgentChatHistoryItem[] = [],
+  libraryPromptDigest?: string
+): string {
+  const recent = history.slice(-8)
+  const historyText = recent.length
+    ? ['【最近对话上下文】', ...recent.map((m) => `${m.role === 'user' ? 'AE' : 'Agent'}：${m.content}`), ''].join('\n')
+    : ''
+  return [historyText, libraryPromptDigest, '【当前 AE 指令】', message].filter(Boolean).join('\n\n')
+}
 
 export function buildSystemInstruction(project: Project, client?: ClientProfile): string {
   const preset = EVENT_DOMAIN_PRESETS[project.eventType]

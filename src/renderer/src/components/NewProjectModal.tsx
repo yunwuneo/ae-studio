@@ -42,35 +42,29 @@ export const NewProjectModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4"
       onMouseDown={() => setNewProjectModalOpen(false)}
     >
       <div
-        className="w-[620px] max-w-full rounded-2xl bg-white dark:bg-[#1C1D22] shadow-2xl border border-black/[0.1] dark:border-white/[0.12] overflow-hidden"
+        className="w-[580px] max-w-full rounded-xl bg-white dark:bg-[#191B1F] shadow-sm border border-black/[0.1] dark:border-white/[0.12] overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between">
-          <div>
-            <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-              新建线下活动项目
-            </h2>
-            <p className="text-[11.5px] text-zinc-400">
-              选择垂直场景预设并关联客户大脑，立项后立即进入 Brief 智能拆解与对齐
-            </p>
-          </div>
+        <div className="h-12 px-5 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between">
+          <h2 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">新建项目</h2>
           <button
+            type="button"
             onClick={() => setNewProjectModalOpen(false)}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            aria-label="关闭"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
-          {/* Event Type Selector */}
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">
-              活动垂直场景预设
+            <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+              活动场景
             </label>
             <div className="grid grid-cols-3 gap-2">
               {(['popup', 'roadshow', 'booth'] as EventType[]).map((type) => {
@@ -81,18 +75,13 @@ export const NewProjectModal: React.FC = () => {
                     key={type}
                     type="button"
                     onClick={() => setEventType(type)}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`px-3 py-2 rounded-lg border text-left transition-colors ${
                       active
-                        ? 'border-[#225d4e] bg-[#225d4e]/[0.07] dark:border-emerald-500 dark:bg-emerald-500/10'
-                        : 'border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
+                        ? 'border-[#225d4e] bg-[#225d4e]/[0.07] dark:border-emerald-500 dark:bg-emerald-500/10 text-zinc-900 dark:text-zinc-100'
+                        : 'border-black/[0.08] dark:border-white/[0.1] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
                     }`}
                   >
-                    <div className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">
-                      {preset.shortLabel}
-                    </div>
-                    <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400 mt-0.5 line-clamp-2">
-                      {preset.tagline}
-                    </div>
+                    <div className="text-[12.5px] font-medium">{preset.shortLabel}</div>
                   </button>
                 )
               })}
@@ -101,30 +90,30 @@ export const NewProjectModal: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 项目名称 *
               </label>
               <input
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：XX品牌春季快闪店"
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
+                placeholder="例如：XX 品牌春季快闪"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none focus:border-[#225d4e]"
               />
             </div>
 
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
-                关联客户大脑
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                关联客户
               </label>
               <select
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none focus:border-[#225d4e]"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none focus:border-[#225d4e]"
               >
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}（{c.industry}）
+                    {c.name}
                   </option>
                 ))}
               </select>
@@ -133,41 +122,41 @@ export const NewProjectModal: React.FC = () => {
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
-                城市 / 站点
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                城市
               </label>
               <input
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none"
               />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 场地类型
               </label>
               <input
                 value={venueType}
                 onChange={(e) => setVenueType(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none"
               />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
-                预计面积 (㎡)
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                面积 (㎡)
               </label>
               <input
                 type="number"
                 value={venueAreaSqm}
                 onChange={(e) => setVenueAreaSqm(Number(e.target.value) || 0)}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none tabular-nums"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none tabular-nums"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 预算下限 (¥)
               </label>
               <input
@@ -175,11 +164,11 @@ export const NewProjectModal: React.FC = () => {
                 step={10000}
                 value={budgetMin}
                 onChange={(e) => setBudgetMin(Number(e.target.value) || 0)}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none tabular-nums"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 预算上限 (¥)
               </label>
               <input
@@ -187,32 +176,32 @@ export const NewProjectModal: React.FC = () => {
                 step={10000}
                 value={budgetMax}
                 onChange={(e) => setBudgetMax(Number(e.target.value) || 0)}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none tabular-nums"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
-                目标开展日
+              <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                开展日期
               </label>
               <input
                 type="date"
                 value={targetDate}
                 onChange={(e) => setTargetDate(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[13px] outline-none tabular-nums"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[13px] outline-none tabular-nums"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600 dark:text-zinc-300 mb-1">
-              直接粘贴客户 Brief / 微信聊天记录（可选，后续也可导入文件）
+            <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+              原始 Brief（可选）
             </label>
             <textarea
-              rows={4}
+              rows={3}
               value={rawBriefText}
               onChange={(e) => setRawBriefText(e.target.value)}
-              placeholder="把客户发来的需求文字、微信群纪要或语音转写直接贴在这里…"
-              className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-white/[0.04] text-[12.5px] outline-none focus:border-[#225d4e] leading-relaxed"
+              placeholder="粘贴客户需求文本或会议纪要…"
+              className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] text-[12.5px] outline-none focus:border-[#225d4e] leading-relaxed"
             />
           </div>
 
@@ -220,15 +209,15 @@ export const NewProjectModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setNewProjectModalOpen(false)}
-              className="px-3.5 py-1.5 rounded-lg text-[12.5px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              className="px-3 py-1.5 rounded-lg text-[12.5px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
               取消
             </button>
             <button
               type="submit"
-              className="px-4 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#225d4e] hover:bg-[#1b4b3e] text-white shadow-xs transition-colors"
+              className="px-4 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#225d4e] hover:bg-[#1b4b3e] text-white transition-colors"
             >
-              创建项目并开始拆解
+              创建项目
             </button>
           </div>
         </form>

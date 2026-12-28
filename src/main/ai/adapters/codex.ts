@@ -1,10 +1,14 @@
 import { spawn } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
+import { PROVIDER_MODEL_CATALOG } from '../../../shared/presets'
 import type {
   ProviderDetectionResult,
+  ProviderModelOption,
   ProviderTestResult,
-  ProviderUserConfig
+  ProviderUserConfig,
+  ReasoningEffort
 } from '../../../shared/types'
 import {
   readBinaryVersion,
@@ -16,6 +20,172 @@ import {
 } from '../types'
 
 const CANDIDATE_BINARIES = ['codex']
+const VALID_EFFORTS = new Set<ReasoningEffort>(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+
+function parseEffort(val: unknown): ReasoningEffort | undefined {
+  const s = String(val || '').trim().toLowerCase() as ReasoningEffort
+  return VALID_EFFORTS.has(s) ? s : undefined
+}
+
+function normalizeCodexModelList(rawItems: unknown[]): {
+  models: ProviderModelOption[]
+  defaultModel?: string
+  defaultEffort?: ReasoningEffort
+} {
+  const models: ProviderModelOption[] = []
+  const seen = new Set<string>()
+  let defaultModel: string | undefined
+  let defaultEffort: ReasoningEffort | undefined
+
+  for (const raw of rawItems) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const id = String(item.id || item.model || item.slug || '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const label = String(item.displayName || item.display_name || item.name || id).trim()
+    const isDefault = Boolean(item.isDefault || item.is_default)
+    const rawEfforts = Array.isArray(item.supportedReasoningEfforts)
+      ? item.supportedReasoningEfforts
+      : Array.isArray(item.supported_reasoning_levels)
+        ? item.supported_reasoning_levels
+        : []
+    const efforts = rawEfforts
+      .map((e) =>
+        typeof e === 'string'
+          ? parseEffort(e)
+          : parseEffort((e as Record<string, unknown>)?.reasoningEffort ?? (e as Record<string, unknown>)?.effort)
+      )
+      .filter((v): v is ReasoningEffort => Boolean(v))
+    const itemDefaultEffort =
+      parseEffort(item.defaultReasoningEffort ?? item.default_reasoning_level) || efforts[0]
+
+    if (isDefault && !defaultModel) {
+      defaultModel = id
+      defaultEffort = itemDefaultEffort
+    }
+    models.push({
+      id,
+      label,
+      isDefault,
+      defaultEffort: itemDefaultEffort,
+      efforts: efforts.length > 0 ? efforts : undefined
+    })
+  }
+
+  return {
+    models,
+    defaultModel: defaultModel || models[0]?.id,
+    defaultEffort: defaultEffort || models[0]?.defaultEffort
+  }
+}
+
+async function probeCodexAppServerModels(binPath: string): Promise<{
+  models: ProviderModelOption[]
+  defaultModel?: string
+  defaultEffort?: ReasoningEffort
+}> {
+  return new Promise((resolve) => {
+    const child = spawn(binPath, ['app-server'], {
+      cwd: process.cwd(),
+      env: { ...process.env },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+
+    let buf = ''
+    let settled = false
+    const finish = (res: {
+      models: ProviderModelOption[]
+      defaultModel?: string
+      defaultEffort?: ReasoningEffort
+    }): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        // ignore
+      }
+      resolve(res)
+    }
+
+    const timer = setTimeout(() => finish({ models: [] }), 4500)
+    child.on('error', () => finish({ models: [] }))
+    child.on('close', () => finish({ models: [] }))
+    child.stderr.on('data', () => undefined)
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf-8')
+      const lines = buf.split('\n')
+      buf = lines.pop() || ''
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        try {
+          const msg = JSON.parse(trimmed) as {
+            id?: number
+            result?: { data?: unknown[]; models?: unknown[] }
+            error?: unknown
+          }
+          if (msg.id === 1 && !msg.error) {
+            child.stdin.write(
+              JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n',
+              'utf-8'
+            )
+            child.stdin.write(
+              JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'model/list', params: { limit: 40 } }) +
+                '\n',
+              'utf-8'
+            )
+          } else if (msg.id === 2) {
+            const list = Array.isArray(msg.result?.data)
+              ? msg.result!.data
+              : Array.isArray(msg.result?.models)
+                ? msg.result!.models
+                : []
+            finish(normalizeCodexModelList(list))
+          }
+        } catch {
+          // ignore
+        }
+      }
+    })
+
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { clientInfo: { name: 'ae-studio', version: '0.1.0' }, capabilities: {} }
+      }) + '\n',
+      'utf-8'
+    )
+  })
+}
+
+function readCodexModelsCache(): {
+  models: ProviderModelOption[]
+  defaultModel?: string
+  defaultEffort?: ReasoningEffort
+} {
+  try {
+    const cacheFile = path.join(os.homedir(), '.codex', 'models_cache.json')
+    if (!fs.existsSync(cacheFile)) return { models: [] }
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf-8')) as {
+      models?: unknown[]
+      data?: unknown[]
+    }
+    const list = Array.isArray(parsed.models)
+      ? parsed.models
+      : Array.isArray(parsed.data)
+        ? parsed.data
+        : []
+    return normalizeCodexModelList(list)
+  } catch {
+    return { models: [] }
+  }
+}
 
 export class CodexAdapter implements AIProviderAdapter {
   public readonly kind = 'local-codex' as const
@@ -35,6 +205,21 @@ export class CodexAdapter implements AIProviderAdapter {
     }
 
     const version = await readBinaryVersion(binPath)
+    let probed = await probeCodexAppServerModels(binPath)
+    let modelSource: 'live' | 'fallback' = 'live'
+    if (probed.models.length === 0) {
+      probed = readCodexModelsCache()
+    }
+    if (probed.models.length === 0) {
+      const fallback = PROVIDER_MODEL_CATALOG[this.kind]
+      probed = {
+        models: fallback.models,
+        defaultModel: fallback.defaultModel,
+        defaultEffort: fallback.defaultEffort
+      }
+      modelSource = 'fallback'
+    }
+
     return {
       kind: this.kind,
       label: this.label,
@@ -42,6 +227,10 @@ export class CodexAdapter implements AIProviderAdapter {
       available: true,
       executablePath: binPath,
       version,
+      models: probed.models,
+      defaultModel: probed.defaultModel,
+      defaultEffort: probed.defaultEffort,
+      modelSource,
       statusMessage: version ? `已就绪 (${version})` : '已检测到本机 codex CLI'
     }
   }
@@ -121,8 +310,11 @@ export class CodexAdapter implements AIProviderAdapter {
       outputFile
     ]
 
-    if (ctx.modelOverride) {
+    if (ctx.modelOverride && ctx.modelOverride !== 'auto') {
       args.push('--model', ctx.modelOverride)
+    }
+    if (ctx.reasoningEffort) {
+      args.push('-c', `model_reasoning_effort=${ctx.reasoningEffort}`)
     }
     if (extra.length > 0) {
       args.push(...extra)

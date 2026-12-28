@@ -7,9 +7,13 @@
   :root {
     color-scheme: light;
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --ae-bg: #f7f7f5;
+    --ae-surface: #ffffff;
+    --ae-sidebar: #f2f2ef;
+    --ae-border: rgba(0, 0, 0, 0.08);
     --ae-accent: #225d4e;
     --ae-accent-hover: #1b4b3e;
-    --ae-accent-soft: rgba(34, 93, 78, 0.1);
+    --ae-accent-soft: rgba(34, 93, 78, 0.09);
   }
 
   html,
@@ -19,6 +23,7 @@
     width: 100%;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -28,6 +33,10 @@
 
   html.dark {
     color-scheme: dark;
+    --ae-bg: #111214;
+    --ae-surface: #17181b;
+    --ae-sidebar: #141518;
+    --ae-border: rgba(255, 255, 255, 0.08);
   }
 
   html.dark,
@@ -50,10 +59,10 @@
   -webkit-user-select: text;
 }
 
-/* Subtle macOS-style scrollbars */
+/* Subtle macOS-style scrollbars (local scroll containers only) */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -61,16 +70,21 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 120, 128, 0.25);
+  background: rgba(120, 120, 128, 0.22);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(120, 120, 128, 0.42);
+  background: rgba(120, 120, 128, 0.38);
 }
 
 .react-flow__attribution {
   display: none;
+}
+
+@keyframes ae-drawer-in {
+  from { transform: translateX(24px); opacity: 0.92; }
+  to { transform: translateX(0); opacity: 1; }
 }
 
 @keyframes library-inspector-in {
