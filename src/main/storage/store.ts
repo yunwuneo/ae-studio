@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
 import {
+  AgentThreadSchema,
   LibraryItemSchema,
   AlignmentQuestionSchema,
   BudgetItemSchema,
@@ -29,6 +30,7 @@ import {
   type WebClipResult,
   type AISettings,
   type AgentRunRecord,
+  type AgentThread,
   type ClientProfile,
   type CreateProjectInput,
   type Project,
@@ -50,6 +52,7 @@ interface PersistedData {
   projects: Project[]
   settings: AISettings
   recentRuns: AgentRunRecord[]
+  agentThreads: AgentThread[]
   libraryItems: LibraryItem[]
 }
 
@@ -210,6 +213,12 @@ export class LocalWorkspaceStore {
           routing: { ...defaults.routing, ...parsed.settings?.routing }
         }
         parsed.recentRuns = Array.isArray(parsed.recentRuns) ? parsed.recentRuns : []
+        parsed.agentThreads = (Array.isArray(parsed.agentThreads) ? parsed.agentThreads : [])
+          .flatMap((thread) => {
+            const result = AgentThreadSchema.safeParse(thread)
+            return result.success ? [result.data] : []
+          })
+          .slice(0, 50)
         parsed.libraryItems = (Array.isArray(parsed.libraryItems) ? parsed.libraryItems : []).flatMap((item, index) => {
           const result = LibraryItemSchema.safeParse(item)
           if (!result.success) {
@@ -235,6 +244,7 @@ export class LocalWorkspaceStore {
       projects: createSeedProjects(),
       settings: createDefaultSettings(),
       recentRuns: [],
+      agentThreads: [],
       libraryItems: []
     }
     this.writeAtomic(seeded)
@@ -384,8 +394,31 @@ export class LocalWorkspaceStore {
       libraryItems: this.state.libraryItems,
       settings: this.state.settings,
       recentRuns: this.state.recentRuns.slice(0, 30),
+      agentThreads: this.state.agentThreads.slice(0, 50),
       dataDir: this.dataDir
     }
+  }
+
+  public saveAgentThread(thread: AgentThread): AgentThread {
+    const parsed = AgentThreadSchema.parse(thread)
+    const remaining = this.state.agentThreads.filter((t) => t.id !== parsed.id)
+    const next = [parsed, ...remaining]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 50)
+    this.commit({
+      ...this.state,
+      agentThreads: next
+    })
+    return parsed
+  }
+
+  public deleteAgentThread(threadId: string): void {
+    const next = this.state.agentThreads.filter((t) => t.id !== threadId)
+    if (next.length === this.state.agentThreads.length) return
+    this.commit({
+      ...this.state,
+      agentThreads: next
+    })
   }
 
   public getClient(clientId: string): ClientProfile | undefined {

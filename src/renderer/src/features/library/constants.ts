@@ -13,8 +13,8 @@ export const CATEGORY_LABELS: Record<LibraryCategory, string> = {
 
 export const ASSET_KINDS = {
   web_link: { label: '网页', icon: Globe2, tone: 'bg-[#225d4e]/10 dark:bg-emerald-500/15 text-[#225d4e] dark:text-emerald-300' },
-  image: { label: '图片', icon: Image, tone: 'bg-sky-500/10 text-sky-700 dark:text-sky-300' },
-  document: { label: '文档', icon: FileText, tone: 'bg-violet-500/10 text-violet-700 dark:text-violet-300' },
+  image: { label: '图片', icon: Image, tone: 'bg-zinc-500/10 text-zinc-700 dark:text-zinc-300' },
+  document: { label: '文档', icon: FileText, tone: 'bg-zinc-500/12 text-zinc-700 dark:text-zinc-300' },
   note: { label: '纯灵感', icon: StickyNote, tone: 'bg-amber-500/10 text-amber-800 dark:text-amber-300' }
 } satisfies Record<LibraryItemKind, { label: string; icon: typeof Image; tone: string }>
 
@@ -68,7 +68,7 @@ export function formatAssetTime(value: string, timeOnly = false): string {
   }).format(date)
 }
 
-export const SURFACE_BASE = 'border bg-white dark:bg-[#1C1D22]'
+export const SURFACE_BASE = 'border bg-white dark:bg-[#17181B]'
 export const SURFACE_BORDER_DEFAULT = 'border-black/[0.08] dark:border-white/[0.09]'
 export const SURFACE_BORDER_PENDING = 'border-dashed border-amber-600/50 dark:border-amber-400/40'
 export const SURFACE = `${SURFACE_BASE} ${SURFACE_BORDER_DEFAULT}`

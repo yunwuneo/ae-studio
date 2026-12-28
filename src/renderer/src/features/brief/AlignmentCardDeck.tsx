@@ -8,8 +8,6 @@ import {
   Circle,
   CircleDot,
   Clock3,
-  HelpCircle,
-  Info,
   LayoutList,
   Pencil,
   Plus,
@@ -19,6 +17,7 @@ import {
   X
 } from 'lucide-react'
 import type { AlignmentQuestion, AlignmentSelectionMode } from '@shared/types'
+import { OverflowMenu } from '../../components/ui/OverflowMenu'
 
 interface AlignmentCardDeckProps {
   questions: AlignmentQuestion[]
@@ -36,9 +35,7 @@ export function resolveSelectionMode(q: AlignmentQuestion): AlignmentSelectionMo
   if (q.selectionMode === 'single' || q.selectionMode === 'multiple') {
     return q.selectionMode
   }
-  if (q.selectedOptions.length > 1) {
-    return 'multiple'
-  }
+  if (q.selectedOptions.length > 1) return 'multiple'
   return MULTI_SELECT_CUE.test(q.question) ? 'multiple' : 'single'
 }
 
@@ -51,7 +48,9 @@ function deriveStatus(
   if (selectedOptions.length === 0 && !hasCustom) return 'pending'
   if (
     (mode === 'single' && selectedOptions[0] && ASK_CLIENT_CUE.test(selectedOptions[0])) ||
-    (selectedOptions.length > 0 && selectedOptions.every((o) => ASK_CLIENT_CUE.test(o)) && !hasCustom)
+    (selectedOptions.length > 0 &&
+      selectedOptions.every((o) => ASK_CLIENT_CUE.test(o)) &&
+      !hasCustom)
   ) {
     return 'ask_client'
   }
@@ -91,17 +90,15 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
   const currentQ = questions[safeIndex]
 
   useEffect(() => {
-    if (activeIndex >= count && count > 0) {
-      setActiveIndex(count - 1)
-    }
+    if (activeIndex >= count && count > 0) setActiveIndex(count - 1)
   }, [activeIndex, count])
 
-  // Sync local custom drafts cleanly when questions change externally (e.g. re-decode or switch project)
   useEffect(() => {
     setCustomDrafts((prev) => {
       const next: Record<string, string> = {}
       for (const q of questions) {
-        next[q.id] = prev[q.id] !== undefined && flushTimersRef.current[q.id] ? prev[q.id] : q.customAnswer
+        next[q.id] =
+          prev[q.id] !== undefined && flushTimersRef.current[q.id] ? prev[q.id] : q.customAnswer
       }
       return next
     })
@@ -116,14 +113,11 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
   const answeredCount = questions.filter((q) => q.status === 'answered').length
   const askClientCount = questions.filter((q) => q.status === 'ask_client').length
   const handledCount = answeredCount + askClientCount
-  const progressPct = count > 0 ? Math.round((handledCount / count) * 100) : 0
 
   const goPrev = (): void => setActiveIndex((i) => Math.max(0, i - 1))
   const goNext = (): void => setActiveIndex((i) => Math.min(count - 1, i + 1))
 
-  const nextPendingIndex = questions.findIndex(
-    (q, idx) => idx > safeIndex && q.status === 'pending'
-  )
+  const nextPendingIndex = questions.findIndex((q, idx) => idx > safeIndex && q.status === 'pending')
   const firstPendingIndex = questions.findIndex((q) => q.status === 'pending')
   const targetPendingIndex = nextPendingIndex >= 0 ? nextPendingIndex : firstPendingIndex
 
@@ -132,14 +126,14 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
     const customVal = customDrafts[q.id] ?? q.customAnswer
     onUpdateQuestion(q.id, (cur) => {
       const exists = cur.selectedOptions.includes(opt)
-      let nextSel: string[]
-      if (mode === 'single') {
-        nextSel = exists ? [] : [opt]
-      } else {
-        nextSel = exists
-          ? cur.selectedOptions.filter((o) => o !== opt)
-          : [...cur.selectedOptions, opt]
-      }
+      const nextSel =
+        mode === 'single'
+          ? exists
+            ? []
+            : [opt]
+          : exists
+            ? cur.selectedOptions.filter((o) => o !== opt)
+            : [...cur.selectedOptions, opt]
       return {
         ...cur,
         selectionMode: mode,
@@ -167,9 +161,7 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
 
   const handleCustomChange = (q: AlignmentQuestion, val: string): void => {
     setCustomDrafts((prev) => ({ ...prev, [q.id]: val }))
-    if (flushTimersRef.current[q.id]) {
-      clearTimeout(flushTimersRef.current[q.id])
-    }
+    if (flushTimersRef.current[q.id]) clearTimeout(flushTimersRef.current[q.id])
     const mode = resolveSelectionMode(q)
     flushTimersRef.current[q.id] = setTimeout(() => {
       delete flushTimersRef.current[q.id]
@@ -268,58 +260,41 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
       tabIndex={0}
       onKeyDown={handleDeckKeyDown}
       className="outline-none space-y-3"
-      aria-label="人机信息对齐清单"
+      aria-label="人机对齐清单"
     >
-      {/* Section Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <h3 className="text-[14.5px] font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5 shrink-0">
-            <HelpCircle className="w-4 h-4 text-[#225d4e] dark:text-emerald-400" />
-            人机信息对齐清单
-          </h3>
-
-          {count > 0 && (
-            <div className="flex items-center gap-2 text-[11.5px] text-zinc-500 dark:text-zinc-400">
-              <div className="w-20 h-1.5 rounded-full bg-black/[0.07] dark:bg-white/[0.1] overflow-hidden hidden sm:block">
-                <div
-                  className="h-full rounded-full bg-[#225d4e] dark:bg-emerald-400 transition-all duration-300"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-              <span className="tabular-nums whitespace-nowrap">
-                已处理 <strong className="font-semibold text-zinc-800 dark:text-zinc-100">{handledCount}</strong> / {count}
-              </span>
-              {askClientCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 text-[10.5px] font-medium whitespace-nowrap">
-                  {askClientCount} 项待问客户
-                </span>
-              )}
-            </div>
+      {/* Compact Header */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-[12px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100 text-[13px]">
+            对齐进度 {handledCount}/{count}
+          </span>
+          {askClientCount > 0 && (
+            <span className="text-amber-600 dark:text-amber-400">{askClientCount} 待问客户</span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5">
           {count > 0 && (
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.04] dark:border-white/[0.06] text-[11px]">
+            <div className="inline-flex items-center p-0.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] text-[11.5px]">
               <button
                 type="button"
                 onClick={() => setViewMode('deck')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition-all ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded transition-colors ${
                   viewMode === 'deck'
-                    ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-medium shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
+                    : 'text-zinc-500 dark:text-zinc-400'
                 }`}
               >
                 <SquareStack className="w-3 h-3" />
-                卡片
+                逐题
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition-all ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded transition-colors ${
                   viewMode === 'list'
-                    ? 'bg-white dark:bg-[#262830] text-zinc-900 dark:text-zinc-100 font-medium shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
+                    : 'text-zinc-500 dark:text-zinc-400'
                 }`}
               >
                 <LayoutList className="w-3 h-3" />
@@ -331,21 +306,21 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
           <button
             type="button"
             onClick={handleAdd}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#1E2026] text-[11.5px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e] hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
+            className="h-7 px-2 rounded-md text-[12px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 transition-colors"
           >
-            <Plus className="w-3 h-3" />
-            新增对齐项
+            <Plus className="w-3.5 h-3.5" />
+            新增
           </button>
         </div>
       </div>
 
       {count === 0 ? (
-        <div className="rounded-xl border border-dashed border-black/[0.12] dark:border-white/[0.12] px-5 py-8 text-center text-[12.5px] text-zinc-400">
-          暂无对齐问题，可点击右上角「新增对齐项」或让右侧 Agent 补充追问。
+        <div className="py-12 text-center text-[12.5px] text-zinc-400 border-t border-black/[0.07] dark:border-white/[0.08]">
+          暂无对齐问题
         </div>
       ) : viewMode === 'deck' ? (
-        <div className="space-y-2.5">
-          {/* Stepper Pills Strip */}
+        <div className="space-y-3">
+          {/* Hairline Stepper Strip */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {questions.map((q, idx) => {
               const isActive = idx === safeIndex
@@ -356,48 +331,38 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                   key={q.id}
                   type="button"
                   onClick={() => setActiveIndex(idx)}
-                  title={`Q${idx + 1} · ${q.category}：${q.question}`}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] transition-all shrink-0 border ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] tabular-nums transition-colors shrink-0 border ${
                     isActive
-                      ? 'bg-[#225d4e] border-[#225d4e] text-white font-medium shadow-xs'
+                      ? 'border-[#225d4e] bg-[#225d4e]/[0.08] text-[#225d4e] dark:border-emerald-500 dark:bg-emerald-500/15 dark:text-emerald-300 font-medium'
                       : isAnswered
-                        ? 'bg-emerald-50/80 dark:bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500/50'
+                        ? 'border-black/[0.07] dark:border-white/[0.08] text-zinc-700 dark:text-zinc-300'
                         : isAsk
-                          ? 'bg-amber-50/90 dark:bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300 hover:border-amber-500/50'
-                          : 'bg-zinc-50 dark:bg-white/[0.04] border-black/[0.08] dark:border-white/[0.09] text-zinc-500 dark:text-zinc-400 hover:border-zinc-400/60'
+                          ? 'border-amber-500/35 text-amber-700 dark:text-amber-300'
+                          : 'border-black/[0.07] dark:border-white/[0.08] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
                   }`}
                 >
                   {isAnswered ? (
-                    <CheckCircle2 className={`w-3 h-3 ${isActive ? 'text-emerald-200' : ''}`} />
+                    <CheckCircle2 className="w-3 h-3 text-[#225d4e] dark:text-emerald-400" />
                   ) : isAsk ? (
-                    <Clock3 className={`w-3 h-3 ${isActive ? 'text-amber-200' : ''}`} />
+                    <Clock3 className="w-3 h-3 text-amber-500" />
                   ) : (
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isActive ? 'bg-white' : 'bg-zinc-300 dark:bg-zinc-600'
-                      }`}
-                    />
+                    <span className="w-1.5 h-1.5 rounded-full bg-zinc-300 dark:bg-zinc-600" />
                   )}
-                  <span className="tabular-nums">Q{idx + 1}</span>
-                  {isActive && (
-                    <span className="text-[10.5px] opacity-85 max-w-[110px] truncate">
-                      · {q.category}
-                    </span>
-                  )}
+                  <span>Q{idx + 1}</span>
                 </button>
               )
             })}
           </div>
 
-          {/* Horizontal Swipeable Card Track */}
+          {/* Flat Hairline Question Surface */}
           <div
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
             onWheel={handleWheel}
-            className="rounded-2xl border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1A1C21] shadow-[0_2px_10px_rgba(0,0,0,0.03)] overflow-hidden"
+            className="rounded-xl border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#17181B] overflow-hidden"
           >
             <div
-              className="flex transition-transform duration-300 ease-out will-change-transform items-start"
+              className="flex transition-transform duration-200 ease-out will-change-transform items-start"
               style={{ transform: `translateX(-${safeIndex * 100}%)` }}
             >
               {questions.map((q, idx) => {
@@ -410,91 +375,97 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
 
                 return (
                   <div key={q.id} className="w-full shrink-0 p-5 space-y-4">
-                    {/* Card Top Meta Row: Clean & Unmistakably Interactive */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11.5px] font-semibold bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 tabular-nums">
-                          Q{idx + 1} / {count}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[12px] text-zinc-500 dark:text-zinc-400">
+                        <span className="font-mono tabular-nums font-medium text-[#225d4e] dark:text-emerald-300">
+                          Q{idx + 1}/{count}
                         </span>
-                        <span className="text-[12px] font-medium text-zinc-500 dark:text-zinc-400">
-                          {q.category}
-                        </span>
+                        <span>· {q.category}</span>
+                        {q.status === 'ask_client' && (
+                          <span className="text-amber-600 dark:text-amber-400">· 待问客户</span>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateQuestion(q.id, (cur) => ({
-                              ...cur,
-                              status:
-                                cur.status === 'ask_client'
-                                  ? cur.selectedOptions.length > 0 || cur.customAnswer.trim()
-                                    ? 'answered'
-                                    : 'pending'
-                                  : 'ask_client'
-                            }))
-                          }
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors ${
-                            q.status === 'ask_client'
-                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                              : 'border-black/[0.09] dark:border-white/[0.11] bg-zinc-50 dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-amber-500/50 hover:text-amber-700 dark:hover:text-amber-300'
-                          }`}
-                          title="把这个问题记入待向客户确认清单"
-                        >
-                          <Clock3 className="w-3 h-3" />
-                          {q.status === 'ask_client' ? '已标待问客户' : '标为待问客户'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(isEditing ? null : q.id)
-                            setNewOptionDraft('')
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors ${
-                            isEditing
-                              ? 'bg-[#225d4e] border-[#225d4e] text-white'
-                              : 'border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50'
-                          }`}
-                        >
-                          <Pencil className="w-3 h-3" />
-                          {isEditing ? '完成' : '编辑'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (editingId === q.id) setEditingId(null)
-                            onRemoveQuestion(q.id)
-                          }}
-                          title="删除此对齐项"
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-500/[0.08] transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="flex items-center gap-1">
+                        {isEditing ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="h-7 px-2.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11.5px] font-medium"
+                          >
+                            完成
+                          </button>
+                        ) : (
+                          <OverflowMenu
+                            label="问题操作"
+                            items={[
+                              {
+                                id: 'ask-client',
+                                label: q.status === 'ask_client' ? '取消待问客户' : '标为待问客户',
+                                icon: <Clock3 className="w-3.5 h-3.5" />,
+                                onSelect: () =>
+                                  onUpdateQuestion(q.id, (cur) => ({
+                                    ...cur,
+                                    status:
+                                      cur.status === 'ask_client'
+                                        ? cur.selectedOptions.length > 0 || cur.customAnswer.trim()
+                                          ? 'answered'
+                                          : 'pending'
+                                        : 'ask_client'
+                                  }))
+                              },
+                              {
+                                id: 'mode',
+                                label: mode === 'single' ? '切换为多选' : '切换为单选',
+                                icon:
+                                  mode === 'single' ? (
+                                    <CheckSquare className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <CircleDot className="w-3.5 h-3.5" />
+                                  ),
+                                onSelect: () => handleToggleMode(q)
+                              },
+                              {
+                                id: 'edit',
+                                label: '编辑问题与选项',
+                                icon: <Pencil className="w-3.5 h-3.5" />,
+                                onSelect: () => {
+                                  setEditingId(q.id)
+                                  setNewOptionDraft('')
+                                }
+                              },
+                              {
+                                id: 'delete',
+                                label: '删除此项',
+                                icon: <Trash2 className="w-3.5 h-3.5" />,
+                                danger: true,
+                                dividerBefore: true,
+                                onSelect: () => onRemoveQuestion(q.id)
+                              }
+                            ]}
+                          />
+                        )}
                       </div>
                     </div>
 
-                    {/* Question Headline & Rationale (or Inline Editor) */}
                     {isEditing ? (
-                      <div className="space-y-2.5 rounded-xl bg-zinc-50/90 dark:bg-white/[0.03] border border-black/[0.07] dark:border-white/[0.08] p-3.5">
+                      <div className="space-y-2.5 p-3.5 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-zinc-50 dark:bg-[#141518]">
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                           <input
                             value={q.category}
                             onChange={(e) =>
                               onUpdateQuestion(q.id, (cur) => ({ ...cur, category: e.target.value }))
                             }
-                            placeholder="分类标签"
-                            className="px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#141518] text-[12px] outline-none focus:border-[#225d4e]"
+                            placeholder="分类"
+                            className="px-2.5 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#17181B] text-[12px] outline-none"
                           />
                           <input
                             value={q.question}
                             onChange={(e) =>
                               onUpdateQuestion(q.id, (cur) => ({ ...cur, question: e.target.value }))
                             }
-                            placeholder="输入明确的对齐问题…"
-                            className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#141518] text-[13px] font-medium outline-none focus:border-[#225d4e]"
+                            placeholder="问题内容"
+                            className="sm:col-span-3 px-2.5 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#17181B] text-[13px] font-medium outline-none"
                           />
                         </div>
                         <input
@@ -502,91 +473,68 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                           onChange={(e) =>
                             onUpdateQuestion(q.id, (cur) => ({ ...cur, rationale: e.target.value }))
                           }
-                          placeholder="为什么重要（说明对策略或报价的影响）…"
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#141518] text-[12px] outline-none focus:border-[#225d4e]"
+                          placeholder="说明影响…"
+                          className="w-full px-2.5 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#17181B] text-[12px] outline-none"
                         />
-                        <div className="space-y-1.5 pt-1">
-                          <div className="text-[11px] font-medium text-zinc-500">管理可选项</div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {q.suggestedOptions.map((opt) => (
-                              <span
-                                key={opt}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-[#141518] border border-black/10 dark:border-white/10 text-[11.5px] text-zinc-700 dark:text-zinc-200"
-                              >
-                                {opt}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateQuestion(q.id, (cur) => ({
-                                      ...cur,
-                                      suggestedOptions: cur.suggestedOptions.filter((o) => o !== opt),
-                                      selectedOptions: cur.selectedOptions.filter((o) => o !== opt)
-                                    }))
-                                  }
-                                  className="text-zinc-400 hover:text-rose-500"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                          <div className="flex gap-1.5">
-                            <input
-                              value={newOptionDraft}
-                              onChange={(e) => setNewOptionDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault()
-                                  handleAddOption(q)
-                                }
-                              }}
-                              placeholder="添加新选项后按 Enter…"
-                              className="flex-1 px-2.5 py-1 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#141518] text-[12px] outline-none focus:border-[#225d4e]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleAddOption(q)}
-                              className="px-2.5 py-1 rounded-lg bg-[#225d4e] text-white text-[11.5px] font-medium hover:bg-[#1b4b3e]"
+                        <div className="flex flex-wrap gap-1.5">
+                          {q.suggestedOptions.map((opt) => (
+                            <span
+                              key={opt}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#17181B] text-[11.5px]"
                             >
-                              添加
-                            </button>
-                          </div>
+                              {opt}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateQuestion(q.id, (cur) => ({
+                                    ...cur,
+                                    suggestedOptions: cur.suggestedOptions.filter((o) => o !== opt),
+                                    selectedOptions: cur.selectedOptions.filter((o) => o !== opt)
+                                  }))
+                                }
+                                className="text-zinc-400 hover:text-rose-500"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex gap-1.5">
+                          <input
+                            value={newOptionDraft}
+                            onChange={(e) => setNewOptionDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                handleAddOption(q)
+                              }
+                            }}
+                            placeholder="添加新选项…"
+                            className="flex-1 px-2.5 py-1 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#17181B] text-[12px] outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddOption(q)}
+                            className="px-2.5 py-1 rounded-md border border-black/[0.1] dark:border-white/[0.12] text-[12px]"
+                          >
+                            添加
+                          </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-1.5">
-                        <h4 className="text-[15.5px] font-semibold text-zinc-900 dark:text-zinc-50 leading-snug">
+                      <div className="space-y-1">
+                        <h4 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-50 leading-snug">
                           {q.question}
                         </h4>
                         {q.rationale && (
-                          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-relaxed flex items-start gap-1.5">
-                            <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-65" />
-                            <span>{q.rationale}</span>
+                          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                            {q.rationale}
                           </p>
                         )}
                       </div>
                     )}
 
-                    {/* Options Section Header + Mode Switch */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[11.5px] text-zinc-400">
-                        <span>点击下方选项快速对齐</span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMode(q)}
-                          className="inline-flex items-center gap-1 text-[#225d4e] dark:text-emerald-300 hover:underline font-medium"
-                        >
-                          {mode === 'single' ? (
-                            <CircleDot className="w-3 h-3" />
-                          ) : (
-                            <CheckSquare className="w-3 h-3" />
-                          )}
-                          {mode === 'single' ? '当前单选 · 切为多选' : '当前多选 · 切为单选'}
-                        </button>
-                      </div>
-
-                      {/* Radio / Checkbox Options Grid */}
-                      <div className={`grid gap-2 ${useTwoCol ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                    <div className={`grid gap-2 ${useTwoCol ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                       {q.suggestedOptions.map((opt) => {
                         const selected = q.selectedOptions.includes(opt)
                         const isAskOpt = ASK_CLIENT_CUE.test(opt)
@@ -597,12 +545,12 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                             role={mode === 'single' ? 'radio' : 'checkbox'}
                             aria-checked={selected}
                             onClick={() => handleToggleOption(q, opt)}
-                            className={`group flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-left text-[12.5px] leading-relaxed transition-all ${
+                            className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg border text-left text-[12.5px] leading-relaxed transition-colors ${
                               selected
                                 ? isAskOpt
-                                  ? 'border-amber-500/70 bg-amber-50/80 dark:bg-amber-500/12 text-amber-900 dark:text-amber-100 ring-1 ring-amber-500/20 font-medium'
-                                  : 'border-[#225d4e] dark:border-emerald-500 bg-[#225d4e]/[0.06] dark:bg-emerald-500/12 text-zinc-900 dark:text-zinc-50 ring-1 ring-[#225d4e]/20 font-medium'
-                                : 'border-black/[0.08] dark:border-white/[0.09] bg-zinc-50/55 dark:bg-white/[0.025] text-zinc-700 dark:text-zinc-300 hover:border-[#225d4e]/45 hover:bg-white dark:hover:bg-white/[0.05]'
+                                  ? 'border-amber-500/60 bg-amber-50/70 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 font-medium'
+                                  : 'border-[#225d4e] dark:border-emerald-500 bg-[#225d4e]/[0.06] dark:bg-emerald-500/12 text-zinc-900 dark:text-zinc-50 font-medium'
+                                : 'border-black/[0.08] dark:border-white/[0.09] text-zinc-700 dark:text-zinc-300 hover:border-black/[0.2] dark:hover:border-white/[0.2]'
                             }`}
                           >
                             <span className="mt-0.5 shrink-0">
@@ -616,98 +564,87 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                                     <span className="w-1.5 h-1.5 rounded-full bg-white" />
                                   </span>
                                 ) : (
-                                  <Circle className="w-4 h-4 text-zinc-300 dark:text-zinc-600 group-hover:text-[#225d4e]/60" />
+                                  <Circle className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
                                 )
                               ) : selected ? (
                                 <span
-                                  className={`w-4 h-4 rounded-[4px] flex items-center justify-center text-white ${
+                                  className={`w-4 h-4 rounded flex items-center justify-center text-white ${
                                     isAskOpt ? 'bg-amber-500' : 'bg-[#225d4e] dark:bg-emerald-500'
                                   }`}
                                 >
                                   <Check className="w-3 h-3 stroke-[2.75]" />
                                 </span>
                               ) : (
-                                <Square className="w-4 h-4 text-zinc-300 dark:text-zinc-600 group-hover:text-[#225d4e]/60" />
+                                <Square className="w-4 h-4 text-zinc-300 dark:text-zinc-600" />
                               )}
                             </span>
                             <span className="flex-1">{opt}</span>
                           </button>
                         )
                       })}
-                      </div>
                     </div>
 
-                    {/* Supplemental Input */}
                     <input
                       value={draftVal}
                       onChange={(e) => handleCustomChange(q, e.target.value)}
                       onBlur={() => flushCustomImmediately(q)}
-                      placeholder="补充你的判断、精确口径或客户口头说明（可选）…"
-                      className="w-full px-3.5 py-2 rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-zinc-50/60 dark:bg-[#141518] focus:bg-white dark:focus:bg-[#141518] text-[12.5px] text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400 outline-none focus:border-[#225d4e] transition-colors"
+                      placeholder="补充精确口径或口头说明（可选）…"
+                      className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-zinc-50/70 dark:bg-[#141518] focus:bg-white dark:focus:bg-[#141518] text-[12.5px] outline-none focus:border-[#225d4e]"
                     />
                   </div>
                 )
               })}
             </div>
 
-            {/* Card Deck Footer Navigation */}
-            <div className="px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-zinc-50/75 dark:bg-white/[0.02] flex items-center justify-between gap-2">
+            {/* Minimal Footer Navigation */}
+            <div className="px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between text-[12px]">
               <button
                 type="button"
                 onClick={goPrev}
                 disabled={safeIndex === 0}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-3.5 h-3.5" />
                 上一题
               </button>
 
-              <div className="flex items-center gap-2 text-[11px] text-zinc-400">
-                <span className="tabular-nums font-medium text-zinc-500 dark:text-zinc-300">
-                  {safeIndex + 1} / {count}
-                </span>
-                <span className="hidden md:inline">· 支持左右滑动或 ← → 切换</span>
-              </div>
+              <span className="tabular-nums text-[11.5px] text-zinc-400">
+                {safeIndex + 1} / {count}
+              </span>
 
-              <div className="flex items-center gap-1.5">
-                {safeIndex === count - 1 && targetPendingIndex >= 0 && targetPendingIndex !== safeIndex ? (
-                  <button
-                    type="button"
-                    onClick={() => setActiveIndex(targetPendingIndex)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors"
-                  >
-                    去答 Q{targetPendingIndex + 1}
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                ) : safeIndex === count - 1 && handledCount === count ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    已全部处理
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    disabled={safeIndex >= count - 1}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors disabled:opacity-30 ${
-                      currentQ?.status !== 'pending'
-                        ? 'bg-[#225d4e] text-white hover:bg-[#1b4b3e]'
-                        : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    下一题
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+              {safeIndex === count - 1 &&
+              targetPendingIndex >= 0 &&
+              targetPendingIndex !== safeIndex ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveIndex(targetPendingIndex)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 tabular-nums"
+                >
+                  去答 Q{targetPendingIndex + 1}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={goNext}
+                  disabled={safeIndex >= count - 1}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md disabled:opacity-30 ${
+                    currentQ?.status !== 'pending'
+                      ? 'text-[#225d4e] dark:text-emerald-300 font-medium hover:bg-[#225d4e]/10'
+                      : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  下一题
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
       ) : (
-        /* Compact 2-column Summary List Overview (click any item to jump to card) */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        /* Hairline Overview List (3 fields per row) */
+        <div className="border-t border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.07]">
           {questions.map((q, idx) => {
-            const mode = resolveSelectionMode(q)
             const answerParts = [...q.selectedOptions, q.customAnswer.trim()].filter(Boolean)
             return (
               <div
@@ -716,28 +653,30 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                   setActiveIndex(idx)
                   setViewMode('deck')
                 }}
-                className="group cursor-pointer rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1A1C21] hover:border-[#225d4e]/50 p-3.5 space-y-2 transition-all"
+                className="group py-3 px-1 flex items-center justify-between gap-4 cursor-pointer hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[11px] font-semibold text-[#225d4e] dark:text-emerald-300 tabular-nums">
-                      Q{idx + 1}
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <span className="text-[11.5px] font-mono tabular-nums text-zinc-400 shrink-0">
+                    Q{idx + 1}
+                  </span>
+                  <span className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate">
+                    {q.question}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 shrink-0 text-[12px]">
+                  {answerParts.length > 0 && (
+                    <span className="text-zinc-400 truncate max-w-[200px] hidden sm:inline">
+                      {answerParts.join(' · ')}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-black/[0.045] dark:bg-white/[0.08] text-[10.5px] text-zinc-600 dark:text-zinc-300 truncate">
-                      {q.category}
-                    </span>
-                    <span className="text-[10.5px] text-zinc-400">
-                      {mode === 'single' ? '单选' : '多选'}
-                    </span>
-                  </div>
+                  )}
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium shrink-0 ${
+                    className={
                       q.status === 'ask_client'
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        ? 'text-amber-600 dark:text-amber-400'
                         : q.status === 'answered'
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-black/[0.05] dark:bg-white/[0.08] text-zinc-500'
-                    }`}
+                          ? 'text-[#225d4e] dark:text-emerald-300'
+                          : 'text-zinc-400'
+                    }
                   >
                     {q.status === 'ask_client'
                       ? '待问客户'
@@ -746,18 +685,6 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                         : '待回答'}
                   </span>
                 </div>
-
-                <div className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100 leading-snug line-clamp-2 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 transition-colors">
-                  {q.question}
-                </div>
-
-                {answerParts.length > 0 ? (
-                  <div className="text-[11.5px] text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-white/[0.03] rounded-lg px-2.5 py-1.5 line-clamp-2">
-                    {answerParts.join(' · ')}
-                  </div>
-                ) : (
-                  <div className="text-[11.5px] text-zinc-400 italic">点击进入卡片选择或补充回答 →</div>
-                )}
               </div>
             )
           })}

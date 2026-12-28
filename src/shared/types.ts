@@ -10,6 +10,7 @@ export type StrategySubView = 'directions' | 'mindmap' | 'moodboard' | 'deck' | 
 export type ExecutionSubView = 'budget' | 'materials' | 'timeline'
 
 export type AICapability =
+  | 'agent_chat'
   | 'brief_decode'
   | 'strategy_research'
   | 'creative_refine'
@@ -450,6 +451,17 @@ export interface Project {
   updatedAt: string
 }
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
+
+export interface ProviderModelOption {
+  id: string
+  label: string
+  isDefault?: boolean
+  defaultEffort?: ReasoningEffort
+  efforts?: ReasoningEffort[]
+  effortModelIds?: Partial<Record<ReasoningEffort, string>>
+}
+
 export interface ProviderDetectionResult {
   kind: AIProviderKind
   label: string
@@ -458,6 +470,10 @@ export interface ProviderDetectionResult {
   executablePath?: string
   version?: string
   statusMessage: string
+  models?: ProviderModelOption[]
+  defaultModel?: string
+  defaultEffort?: ReasoningEffort
+  modelSource?: 'live' | 'fallback' | 'builtin'
 }
 
 export interface ProviderUserConfig {
@@ -475,6 +491,7 @@ export interface AIRoutingRule {
   primary: AIProviderKind
   fallback: AIProviderKind
   modelOverride?: string
+  reasoningEffort?: ReasoningEffort
 }
 
 export interface AISettings {
@@ -513,11 +530,75 @@ export interface AgentRunRecord {
   errorMessage?: string
 }
 
+export const AgentArtifactLinkSchema = z.object({
+  projectId: z.string(),
+  projectName: z.string(),
+  stage: z.enum(['brief', 'strategy', 'execution']),
+  title: z.string(),
+  meta: z.string(),
+  ctaLabel: z.string()
+})
+export type AgentArtifactLink = z.infer<typeof AgentArtifactLinkSchema>
+
+export const AgentChatSuggestedActionSchema = z.object({
+  label: z.string(),
+  kind: z.enum(['run_capability', 'open_stage', 'open_clients', 'open_library']),
+  capability: z
+    .enum([
+      'agent_chat',
+      'brief_decode',
+      'strategy_research',
+      'creative_refine',
+      'visual_generate',
+      'execution_plan'
+    ])
+    .optional(),
+  stage: z.enum(['brief', 'strategy', 'execution']).optional(),
+  projectId: z.string().optional()
+})
+
+export const AgentChatMessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  createdAt: z.string(),
+  attachments: z.array(z.string()).optional(),
+  providerUsed: z
+    .enum([
+      'local-antigravity',
+      'local-codex',
+      'local-claude-code',
+      'local-kimi-code',
+      'api-openai-compat',
+      'api-anthropic',
+      'api-gemini',
+      'api-image',
+      'builtin-demo'
+    ])
+    .optional(),
+  artifact: AgentArtifactLinkSchema.optional(),
+  suggestedActions: z.array(AgentChatSuggestedActionSchema).optional(),
+  isError: z.boolean().optional()
+})
+export type AgentChatMessage = z.infer<typeof AgentChatMessageSchema>
+
+export const AgentThreadSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  projectId: z.string().nullable(),
+  clientId: z.string().nullable(),
+  eventType: EventTypeSchema,
+  messages: z.array(AgentChatMessageSchema).max(200),
+  updatedAt: z.string()
+})
+export type AgentThread = z.infer<typeof AgentThreadSchema>
+
 export interface WorkspaceStateSnapshot {
   clients: ClientProfile[]
   projects: Project[]
   settings: AISettings
   recentRuns: AgentRunRecord[]
+  agentThreads: AgentThread[]
   libraryItems: LibraryItem[]
   dataDir: string
 }
@@ -544,6 +625,9 @@ export interface RunAgentTaskInput {
   directionId?: string
   expandChildren?: boolean
   linkedZone?: string
+  providerOverride?: AIProviderKind
+  modelOverride?: string
+  reasoningEffort?: ReasoningEffort
 }
 
 export interface WebReferenceCandidate {
@@ -567,4 +651,40 @@ export interface ExportResult {
   filePath?: string
   canceled?: boolean
   error?: string
+}
+
+export interface AgentChatHistoryItem {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface SendAgentChatInput {
+  message: string
+  projectId?: string
+  clientId?: string
+  history?: AgentChatHistoryItem[]
+  providerOverride?: AIProviderKind
+  modelOverride?: string
+  reasoningEffort?: ReasoningEffort
+}
+
+export interface AgentChatSuggestedAction {
+  label: string
+  kind: 'run_capability' | 'open_stage' | 'open_clients' | 'open_library'
+  capability?: AICapability
+  stage?: ProjectStage
+  projectId?: string
+}
+
+export interface SendAgentChatResult {
+  runId: string
+  reply: string
+  providerUsed: AIProviderKind
+  suggestedActions?: AgentChatSuggestedAction[]
+}
+
+export interface PickedBriefFile {
+  name: string
+  path: string
+  ext: string
 }

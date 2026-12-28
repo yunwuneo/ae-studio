@@ -8,7 +8,8 @@ import type {
   AgentStreamPayload,
   ProviderDetectionResult,
   ProviderTestResult,
-  ProviderUserConfig
+  ProviderUserConfig,
+  ReasoningEffort
 } from '../../shared/types'
 
 const execFileAsync = promisify(execFile)
@@ -22,6 +23,7 @@ export interface AdapterRunContext {
   systemInstruction: string
   prompt: string
   modelOverride?: string
+  reasoningEffort?: ReasoningEffort
   config: ProviderUserConfig
   signal: AbortSignal
   emit: (event: AgentStreamPayload) => void

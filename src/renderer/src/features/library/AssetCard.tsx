@@ -19,7 +19,7 @@ interface Props {
   onPromote: () => void
 }
 
-const quickButton = 'rounded-md bg-white/95 p-1.5 text-zinc-700 shadow-sm hover:bg-white dark:bg-[#1C1D22]/95 dark:text-zinc-200 dark:hover:bg-[#26272C]'
+const quickButton = 'rounded-md bg-white/95 p-1.5 text-zinc-700 border border-black/[0.08] hover:bg-white dark:bg-[#17181B]/95 dark:text-zinc-200 dark:border-white/[0.1] dark:hover:bg-[#23252B]'
 
 function QuickButton({ label, onClick, children, pressed, disabled }: {
   label: string
@@ -48,7 +48,7 @@ export function AssetCard({ entry, selected, promoting, clients, projects, onSel
   return (
     <article
       data-library-card={entry.key} tabIndex={0} aria-label={`${item.title}${selected ? '，已选中' : ''}`}
-      className={`group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-2xl shadow-xs outline-offset-2 transition-all hover:shadow-md hover:border-[#225d4e]/45 focus-visible:outline-2 focus-visible:outline-[#225d4e] dark:focus-visible:outline-emerald-400 ${SURFACE_BASE} ${pending ? SURFACE_BORDER_PENDING : SURFACE_BORDER_DEFAULT} ${selected ? 'ring-2 ring-[#225d4e]/60 dark:ring-emerald-400/70' : ''}`}
+      className={`group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl outline-offset-2 transition-colors hover:border-[#225d4e]/50 focus-visible:outline-2 focus-visible:outline-[#225d4e] dark:focus-visible:outline-emerald-400 ${SURFACE_BASE} ${pending ? SURFACE_BORDER_PENDING : SURFACE_BORDER_DEFAULT} ${selected ? 'ring-1 ring-[#225d4e] dark:ring-emerald-400' : ''}`}
       onClick={onSelect}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget || event.key !== 'Enter') return
@@ -60,7 +60,7 @@ export function AssetCard({ entry, selected, promoting, clients, projects, onSel
       <div className="relative h-40 shrink-0">
         <AssetCover item={item} card />
         <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1">
-          <div className="rounded-md bg-white/95 shadow-xs dark:bg-[#1C1D22]/95"><KindBadge kind={item.kind} /></div>
+          <div className="rounded-md bg-white/95 dark:bg-[#17181B]/95"><KindBadge kind={item.kind} /></div>
           {pending && <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">待沉淀</span>}
         </div>
         <div className="absolute right-2.5 bottom-2.5 flex max-w-full flex-wrap justify-end gap-1">

@@ -31,7 +31,7 @@ export function AssetInspector({ entry, inline, promoteBusy, projectMenuRequest,
   return (
     <aside
       aria-label="资产详情"
-      className={`flex h-full flex-col border-l bg-white dark:bg-[#191A1F] ${DIVIDER} ${inline ? 'w-[400px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(400px,100%)] shadow-lg motion-safe:animate-[library-inspector-in_180ms_ease-out]'}`}
+      className={`flex h-full flex-col border-l bg-white dark:bg-[#17181B] ${DIVIDER} ${inline ? 'w-[400px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(400px,100%)] motion-safe:animate-[library-inspector-in_150ms_ease-out]'}`}
     >
       {pending ? (
         <>

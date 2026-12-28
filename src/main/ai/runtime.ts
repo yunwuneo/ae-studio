@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'fs'
+import path from 'path'
 import { isDeepStrictEqual } from 'node:util'
-import { EVENT_DOMAIN_PRESETS } from '../../shared/presets'
+import { EVENT_DOMAIN_PRESETS, PROVIDER_MODEL_CATALOG } from '../../shared/presets'
 import type {
   AICapability,
   AIProviderKind,
+  AgentChatSuggestedAction,
   AgentRunRecord,
   AgentStreamEvent,
   AgentStreamPayload,
@@ -19,6 +22,8 @@ import type {
   ProviderTestResult,
   ReferenceItem,
   RunAgentTaskInput,
+  SendAgentChatInput,
+  SendAgentChatResult,
   StrategyDirection,
   TimelineMilestone
 } from '../../shared/types'
@@ -34,6 +39,8 @@ import {
   CreativeRefineOutputSchema,
   ExecutionPlanOutputSchema,
   StrategyResearchOutputSchema,
+  buildAgentChatPrompt,
+  buildAgentChatSystemInstruction,
   buildBriefDecodePrompt,
   buildCreativeRefinePrompt,
   buildExecutionPlanPrompt,
@@ -77,32 +84,72 @@ export class AIRuntimeService {
 
   public async detectAllProviders(): Promise<ProviderDetectionResult[]> {
     const settings = this.store.getSettings()
-    const results: ProviderDetectionResult[] = []
+    const userCatalogOverride = this.loadUserModelsOverride()
 
-    for (const adapter of this.adapters.values()) {
-      const cfg = settings.providers[adapter.kind] || { kind: adapter.kind, enabled: false }
-      try {
-        results.push(await adapter.detect(cfg))
-      } catch (err) {
-        results.push({
-          kind: adapter.kind,
-          label: adapter.label,
-          category: adapter.category,
-          available: false,
-          statusMessage: err instanceof Error ? err.message : '探测异常'
-        })
-      }
-    }
+    const results = await Promise.all(
+      [...this.adapters.values()].map(async (adapter): Promise<ProviderDetectionResult> => {
+        const cfg = settings.providers[adapter.kind] || { kind: adapter.kind, enabled: false }
+        try {
+          const det = await adapter.detect(cfg)
+          if (det.available && det.modelSource !== 'live') {
+            const override = userCatalogOverride?.[adapter.kind]
+            if (override?.models?.length) {
+              return {
+                ...det,
+                models: override.models,
+                defaultModel: override.defaultModel || det.defaultModel,
+                defaultEffort: override.defaultEffort || det.defaultEffort
+              }
+            }
+          }
+          return det
+        } catch (err) {
+          return {
+            kind: adapter.kind,
+            label: adapter.label,
+            category: adapter.category,
+            available: false,
+            statusMessage: err instanceof Error ? err.message : '探测异常'
+          }
+        }
+      })
+    )
 
+    const builtinCatalog = PROVIDER_MODEL_CATALOG['builtin-demo']
     results.push({
       kind: 'builtin-demo',
-      label: 'AE Studio 内置本地推演引擎（离线预览兜底）',
+      label: '离线推演引擎（本地兜底）',
       category: 'builtin',
       available: true,
-      statusMessage: '随时可用：当本机 Agent 或 API 暂未就绪时自动接管流程演示'
+      models: builtinCatalog.models,
+      defaultModel: builtinCatalog.defaultModel,
+      modelSource: 'builtin',
+      statusMessage: '随时可用：当本机 Agent 或 API 暂未就绪时自动接管'
     })
 
     return results
+  }
+
+  private loadUserModelsOverride(): Partial<
+    Record<
+      AIProviderKind,
+      {
+        defaultModel?: string
+        defaultEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
+        models?: Array<{ id: string; label: string }>
+      }
+    >
+  > | null {
+    try {
+      const overridePath = path.join(this.store.getDataDir(), 'models.json')
+      if (!fs.existsSync(overridePath)) return null
+      const parsed = JSON.parse(fs.readFileSync(overridePath, 'utf-8')) as {
+        providers?: Record<string, unknown>
+      }
+      return (parsed.providers as ReturnType<AIRuntimeService['loadUserModelsOverride']>) || null
+    } catch {
+      return null
+    }
   }
 
   public async testProvider(kind: AIProviderKind): Promise<ProviderTestResult> {
@@ -141,12 +188,20 @@ export class AIRuntimeService {
     this.activeControllers.set(runId, controller)
 
     const rule = settings.routing[input.capability]
-    const rawCandidates: AIProviderKind[] = [rule.primary, rule.fallback, 'builtin-demo']
+    const rawCandidates: AIProviderKind[] = [
+      ...(input.providerOverride ? [input.providerOverride] : []),
+      rule.primary,
+      rule.fallback,
+      'builtin-demo'
+    ]
     const candidates: AIProviderKind[] = rawCandidates.filter(
       (v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx
     )
+    const effectiveModel = input.modelOverride || rule.modelOverride
+    const effectiveEffort = input.reasoningEffort || rule.reasoningEffort
 
     const capabilityTitles: Record<AICapability, string> = {
+      agent_chat: 'Agent 对话咨询',
       brief_decode: 'Brief 智能拆解与对齐追问',
       strategy_research: '多套策略创意调研与提案生成',
       creative_refine: input.expandChildren ? '导图节点扩写子节点' : '策略节点局部深化与优化',
@@ -202,7 +257,7 @@ export class AIRuntimeService {
         }
         const adapter = this.adapters.get(providerKind)
         const cfg = settings.providers[providerKind]
-        if (!adapter || !cfg?.enabled) {
+        if (!adapter || (!cfg?.enabled && providerKind !== input.providerOverride)) {
           continue
         }
 
@@ -226,7 +281,8 @@ export class AIRuntimeService {
             projectSlug: project.slug,
             systemInstruction,
             prompt,
-            modelOverride: rule.modelOverride,
+            modelOverride: effectiveModel,
+            reasoningEffort: effectiveEffort,
             config: cfg,
             signal: controller.signal,
             emit
@@ -439,6 +495,8 @@ export class AIRuntimeService {
       referencedLibraryIds(this.store.getSnapshot().projects), { targetNode }
     )
     switch (input.capability) {
+      case 'agent_chat':
+        return buildAgentChatPrompt(input.instruction || '', [], digest)
       case 'brief_decode':
         return buildBriefDecodePrompt(project, input.instruction, digest)
       case 'strategy_research':
@@ -477,6 +535,8 @@ export class AIRuntimeService {
     const stage = unchanged(base.stage, latest.stage, completed.stage)
 
     switch (input.capability) {
+      case 'agent_chat':
+        return latest
       case 'brief_decode':
         return this.store.updateProject({
           ...latest,
@@ -1311,5 +1371,283 @@ export class AIRuntimeService {
     }
 
     return { project, summary: '任务已完成' }
+  }
+
+  public async sendChat(input: SendAgentChatInput): Promise<SendAgentChatResult> {
+    const project = input.projectId ? this.store.getProject(input.projectId) : undefined
+    const client =
+      (input.clientId ? this.store.getClient(input.clientId) : undefined) ||
+      (project ? this.store.getClient(project.clientId) : undefined)
+    const snapshot = this.store.getSnapshot()
+    const settings = this.store.getSettings()
+    const workspaceDir = project
+      ? this.store.syncProjectContextFiles(project.id)
+      : this.store.getDataDir()
+    const assetsDir = project
+      ? this.store.getProjectAssetsDir(project.id)
+      : this.store.getDataDir()
+
+    const runId = `chat-${randomUUID()}`
+    const controller = new AbortController()
+    this.activeControllers.set(runId, controller)
+
+    const rule = settings.routing.agent_chat || settings.routing.brief_decode
+    const rawCandidates: AIProviderKind[] = [
+      ...(input.providerOverride ? [input.providerOverride] : []),
+      rule.primary,
+      rule.fallback,
+      'builtin-demo'
+    ]
+    const candidates = rawCandidates.filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
+    const effectiveModel = input.modelOverride || rule.modelOverride
+    const effectiveEffort = input.reasoningEffort || rule.reasoningEffort
+
+    const emit = (partial: AgentStreamPayload): void => {
+      this.onStreamEvent({
+        ...partial,
+        runId,
+        timestamp: new Date().toISOString()
+      })
+    }
+
+    try {
+      emit({
+        type: 'status',
+        message: project
+          ? `已加载「${project.name}」上下文…`
+          : client
+            ? `已加载客户大脑「${client.name}」…`
+            : '正在读取本地工作空间上下文…'
+      })
+
+      const digest = project
+        ? buildLibraryPromptDigest(
+            'agent_chat',
+            project,
+            client,
+            snapshot.libraryItems,
+            referencedLibraryIds(snapshot.projects)
+          )
+        : ''
+      const systemInstruction = buildAgentChatSystemInstruction(
+        project,
+        client,
+        snapshot.projects,
+        snapshot.clients
+      )
+      const prompt = buildAgentChatPrompt(input.message, input.history || [], digest)
+
+      let reply: string | null = null
+      let usedProvider: AIProviderKind = 'builtin-demo'
+
+      for (const providerKind of candidates) {
+        if (providerKind === 'builtin-demo') {
+          usedProvider = 'builtin-demo'
+          break
+        }
+        const adapter = this.adapters.get(providerKind)
+        const cfg = settings.providers[providerKind]
+        if (!adapter || (!cfg?.enabled && providerKind !== input.providerOverride)) continue
+
+        const probe = await adapter.detect(cfg)
+        if (!probe.available) continue
+
+        try {
+          usedProvider = providerKind
+          const res = await adapter.run({
+            runId,
+            capability: 'agent_chat',
+            workspaceDir,
+            assetsDir,
+            projectSlug: project?.slug || 'workspace',
+            systemInstruction,
+            prompt,
+            modelOverride: effectiveModel,
+            reasoningEffort: effectiveEffort,
+            config: cfg,
+            signal: controller.signal,
+            emit
+          })
+          if (res.rawOutput.trim()) {
+            reply = res.rawOutput.trim()
+            break
+          }
+        } catch (err) {
+          if (controller.signal.aborted) throw err
+          emit({
+            type: 'status',
+            message: `${adapter.label} 暂不可用，切换后备通道…`
+          })
+        }
+      }
+
+      controller.signal.throwIfAborted()
+
+      const suggestedActions = this.buildSuggestedChatActions(input.message, project)
+
+      if (!reply) {
+        usedProvider = 'builtin-demo'
+        await delay(220)
+        reply = this.buildBuiltinChatReply(input.message, project, client, snapshot.projects)
+        emit({ type: 'text_delta', delta: reply })
+      }
+
+      emit({ type: 'completed', summary: '回复完成' })
+      return {
+        runId,
+        reply,
+        providerUsed: usedProvider,
+        suggestedActions
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '对话执行失败'
+      emit({ type: 'error', message })
+      throw err
+    } finally {
+      this.activeControllers.delete(runId)
+    }
+  }
+
+  private buildSuggestedChatActions(
+    message: string,
+    project?: Project
+  ): AgentChatSuggestedAction[] {
+    if (!project) return []
+    const actions: AgentChatSuggestedAction[] = []
+    const text = message.toLowerCase()
+
+    if (!project.brief.decoded || /brief|拆解|追问|对齐|缺口/.test(text)) {
+      actions.push({
+        label: project.brief.decoded ? '查看 01 Brief 对齐' : '立即拆解 Brief',
+        kind: project.brief.decoded ? 'open_stage' : 'run_capability',
+        capability: 'brief_decode',
+        stage: 'brief',
+        projectId: project.id
+      })
+    }
+    if (project.strategies.length === 0 || /策略|创意|方案|导图|ppt|灵感/.test(text)) {
+      actions.push({
+        label: project.strategies.length > 0 ? '打开 02 策略工坊' : '生成 3 套策略方向',
+        kind: project.strategies.length > 0 ? 'open_stage' : 'run_capability',
+        capability: 'strategy_research',
+        stage: 'strategy',
+        projectId: project.id
+      })
+    }
+    if (project.execution.budgetItems.length === 0 || /预算|报价|物料|成本|降本|倒排|工期/.test(text)) {
+      actions.push({
+        label: project.execution.budgetItems.length > 0 ? '打开 03 报价与物料' : '拆解报价与物料',
+        kind: project.execution.budgetItems.length > 0 ? 'open_stage' : 'run_capability',
+        capability: 'execution_plan',
+        stage: 'execution',
+        projectId: project.id
+      })
+    }
+
+    if (actions.length === 0) {
+      actions.push({
+        label:
+          project.stage === 'brief'
+            ? '进入 Brief 对齐'
+            : project.stage === 'strategy'
+              ? '进入策略工坊'
+              : '进入报价与物料',
+        kind: 'open_stage',
+        stage: project.stage,
+        projectId: project.id
+      })
+    }
+
+    return actions.slice(0, 2)
+  }
+
+  private buildBuiltinChatReply(
+    message: string,
+    project?: Project,
+    client?: ClientProfile,
+    allProjects: Project[] = []
+  ): string {
+    const text = message.trim()
+
+    if (project) {
+      const preset = EVENT_DOMAIN_PRESETS[project.eventType]
+      const primaryDir = project.strategies.find((s) => s.isPrimary) || project.strategies[0]
+      const totalMin = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMin, 0)
+      const totalMax = project.execution.budgetItems.reduce((s, i) => s + i.quantity * i.unitPriceMax, 0)
+      const pendingQs = project.brief.alignmentQuestions.filter((q) => q.status === 'pending')
+      const askQs = project.brief.alignmentQuestions.filter((q) => q.status === 'ask_client')
+
+      if (/话术|微信|确认|发给客户|甲方/.test(text)) {
+        const items = [...askQs, ...pendingQs].slice(0, 4)
+        const bulletList =
+          items.length > 0
+            ? items.map((q, idx) => `${idx + 1}. **${q.category}**：${q.question}`).join('\n')
+            : [
+                '1. **场地物业限制**：限高、用电总功率、B1 阻燃报审截止时间及夜间进撤场时段',
+                '2. **预算边界**：当前总预算是否包含现场兼职人员与定制伴手礼本品',
+                '3. **结构复用预期**：是否为单站视觉优先，或需预留后续巡展模块化拆装'
+              ].join('\n')
+        return [
+          `已按「${project.name}」整理可直接发甲方的确认话术：`,
+          '',
+          `> 您好，为确保本轮${preset.shortLabel}方案既出片又精准控在 ¥${(project.budgetMin / 10000).toFixed(0)}–${(project.budgetMax / 10000).toFixed(0)} 万预算内，出图前想跟您快速对齐以下几项口径：`,
+          '',
+          bulletList,
+          '',
+          `确认后我们即可锁定最终方向并同步出初始报价与排期。`
+        ].join('\n')
+      }
+
+      if (/预算|报价|降本|省钱|超支|成本/.test(text)) {
+        const statusLine =
+          totalMax > 0
+            ? `当前估算区间 **¥${totalMin.toLocaleString()} ~ ¥${totalMax.toLocaleString()}**，目标上限 **¥${project.budgetMax.toLocaleString()}**（${totalMax > project.budgetMax ? '已超上限，建议立即压降' : '在预算内'}）。`
+            : `尚未拆解明细报价，目标预算区间 **¥${(project.budgetMin / 10000).toFixed(0)}–${(project.budgetMax / 10000).toFixed(0)} 万**。`
+        return [
+          statusLine,
+          '',
+          '**实操降本优先级建议：**',
+          '- **主体结构（可降 15%–20%）**：将非主打卡面的异形定制木作替换为标准化铝型材灯箱或可复用模块框，保留主门头与 Hero Spot 的高质感面材。',
+          '- **灯光与 AV（可降 10%）**：集中使用暖白洗墙灯带 + 轨道射灯塑造氛围，避免高价定制大屏。',
+          '- **现场执行**：工厂 80% 预拼装验收，压缩夜间进场加急人工费。',
+          '',
+          '需要我直接按「降本 15%」重算报价与物料台账，可点击下方快捷操作或输入 `/execution 压降预算 15%`。'
+        ].join('\n')
+      }
+
+      const summaryLines = [
+        `当前项目：**${project.name}**（${preset.shortLabel} · ${project.city} · ${project.venueAreaSqm}㎡ · ¥${(project.budgetMin / 10000).toFixed(0)}–${(project.budgetMax / 10000).toFixed(0)}万）`,
+        ''
+      ]
+      if (client) {
+        summaryLines.push(`- **客户红线**：${client.redlines.slice(0, 2).join('；') || '无特殊限制'}`)
+      }
+      summaryLines.push(
+        `- **01 Brief 对齐**：${project.brief.isAligned ? '已锁定' : project.brief.decoded ? `已拆解，剩余 ${pendingQs.length} 项待确认` : '尚未拆解'}`
+      )
+      summaryLines.push(
+        `- **02 策略方案**：${primaryDir ? `已产出 ${project.strategies.length} 套，主推「${primaryDir.title}」（预算匹配 ${primaryDir.budgetFitScore} 分）` : '尚未生成'}`
+      )
+      summaryLines.push(
+        `- **03 报价与物料**：${totalMax > 0 ? `估算 ¥${totalMin.toLocaleString()}–¥${totalMax.toLocaleString()}（${project.execution.materials.length} 项物料）` : '尚未拆解'}`
+      )
+      summaryLines.push(
+        '',
+        '可直接让我**拟定客户确认话术**、**评估降本方案**，或使用 `/brief`、`/strategy`、`/execution` 推进阶段产出。（在「AI 与设置」接入本机 Antigravity / Codex 后可解锁深度联网调研与实时推演）'
+      )
+      return summaryLines.join('\n')
+    }
+
+    const activeNames = allProjects
+      .slice(0, 3)
+      .map((p) => `- **${p.name}**（${EVENT_DOMAIN_PRESETS[p.eventType].shortLabel} · ${p.city} · ¥${(p.budgetMin / 10000).toFixed(0)}–${(p.budgetMax / 10000).toFixed(0)}万）`)
+
+    return [
+      '已收到你的指令。目前未绑定具体项目，你可以直接：',
+      '',
+      '- **贴入客户 Brief 或拖入 PDF / Word / 截图**：我将自动建项、拆解显隐性需求并生成对齐追问卡片。',
+      '- **在输入框下方选择已有项目**：围绕该项目的 Brief、策略、导图或报价直接对话协作。',
+      ...(activeNames.length > 0 ? ['', '**当前工作空间项目：**', ...activeNames] : [])
+    ].join('\n')
   }
 }

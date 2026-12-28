@@ -13,15 +13,19 @@ import type {
   AISettings,
   AgentRunRecord,
   AgentStreamEvent,
+  AgentThread,
   ClientProfile,
   CreateProjectInput,
   ExportResult,
+  PickedBriefFile,
   Project,
   ProviderDetectionResult,
   ProviderTestResult,
   ReferenceCategory,
   ReferenceItem,
   RunAgentTaskInput,
+  SendAgentChatInput,
+  SendAgentChatResult,
   WebReferenceCandidate,
   WorkspaceStateSnapshot
 } from './types'
@@ -35,13 +39,17 @@ export const IPC_CHANNELS = {
   PROJECT_DELETE: 'project:delete',
   PROJECT_IMPORT_BRIEF_FILE: 'project:import-brief-file',
   PROJECT_IMPORT_BRIEF_PATH: 'project:import-brief-path',
+  PROJECT_PICK_BRIEF_FILES: 'project:pick-brief-files',
   PROJECT_OPEN_FOLDER: 'project:open-folder',
   SETTINGS_UPDATE: 'settings:update',
   AI_DETECT_PROVIDERS: 'ai:detect-providers',
   AI_TEST_PROVIDER: 'ai:test-provider',
   AI_RUN_TASK: 'ai:run-task',
+  AI_SEND_CHAT: 'ai:send-chat',
   AI_CANCEL_RUN: 'ai:cancel-run',
   AI_STREAM_EVENT: 'ai:stream-event',
+  AGENT_THREAD_SAVE: 'agent:thread-save',
+  AGENT_THREAD_DELETE: 'agent:thread-delete',
   RESEARCH_SEARCH_IMAGES: 'research:search-images',
   RESEARCH_CACHE_REFERENCE: 'research:cache-reference',
   LIBRARY_LIST: 'library:list',
@@ -128,6 +136,7 @@ export interface AEStudioAPI extends LibraryAPI {
   deleteProject: (projectId: string) => Promise<{ ok: boolean }>
   importBriefFile: (projectId: string) => Promise<ImportBriefResult>
   importBriefByPath: (projectId: string, sourceFilePath: string) => Promise<ImportBriefResult>
+  pickBriefFiles: () => Promise<{ canceled: boolean; files: PickedBriefFile[] }>
   openProjectFolder: (projectId: string) => Promise<{ ok: boolean }>
   updateSettings: (settings: AISettings) => Promise<AISettings>
   detectProviders: () => Promise<ProviderDetectionResult[]>
@@ -136,6 +145,9 @@ export interface AEStudioAPI extends LibraryAPI {
     run: AgentRunRecord
     project: Project
   }>
+  sendAgentChat: (input: SendAgentChatInput) => Promise<SendAgentChatResult>
+  saveAgentThread: (thread: AgentThread) => Promise<AgentThread>
+  deleteAgentThread: (threadId: string) => Promise<{ ok: boolean }>
   cancelAgentRun: (runId: string) => Promise<{ ok: boolean }>
   onAgentStreamEvent: (callback: (event: AgentStreamEvent) => void) => () => void
   searchWebReferences: (query: string) => Promise<WebReferenceCandidate[]>

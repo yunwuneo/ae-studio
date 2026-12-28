@@ -1,18 +1,20 @@
 import React, { useEffect } from 'react'
 import {
+  AlertCircle,
   Bot,
   CheckCircle2,
   FolderOpen,
-  PanelLeft,
-  PanelRight,
-  Sparkles,
-  AlertCircle
+  Loader2,
+  MessageSquare,
+  PanelLeft
 } from 'lucide-react'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import { AgentCopilotDrawer } from './components/AgentCopilotDrawer'
 import { CommandPalette } from './components/CommandPalette'
 import { NewProjectModal } from './components/NewProjectModal'
 import { Sidebar } from './components/Sidebar'
+import { OverflowMenu } from './components/ui/OverflowMenu'
+import { AgentLandingView } from './features/agent/AgentLandingView'
 import { BriefView } from './features/brief/BriefView'
 import { ClientsView } from './features/clients/ClientsView'
 import { ExecutionView } from './features/execution/ExecutionView'
@@ -44,6 +46,7 @@ export default function App(): React.ReactElement {
     setNewProjectModalOpen,
     setNavSection,
     setActiveStage,
+    openAgentWithProject,
     dismissToast
   } = useWorkspaceStore()
 
@@ -55,7 +58,6 @@ export default function App(): React.ReactElement {
     return () => unsubscribe()
   }, [bootstrap, pushStreamEvent])
 
-  // Sync macOS / Windows light & dark appearance with settings.theme
   useEffect(() => {
     const mode = settings?.theme || 'system'
     const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -68,14 +70,18 @@ export default function App(): React.ReactElement {
     return () => media.removeEventListener('change', apply)
   }, [settings?.theme])
 
-  // macOS & Windows global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented || e.isComposing || document.querySelector('[data-library-overlay]')) return
+      if (e.defaultPrevented || e.isComposing || document.querySelector('[data-library-overlay]')) {
+        return
+      }
       const mod = e.metaKey || e.ctrlKey
       if (!mod) return
 
-      if (e.key.toLowerCase() === 'k') {
+      if (e.key === '0') {
+        e.preventDefault()
+        setNavSection('agent')
+      } else if (e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setCommandPaletteOpen(true)
       } else if (e.key.toLowerCase() === 'n' && (!e.shiftKey || navSection !== 'library')) {
@@ -86,7 +92,7 @@ export default function App(): React.ReactElement {
         setSidebarCollapsed(!sidebarCollapsed)
       } else if (e.key.toLowerCase() === 'i') {
         e.preventDefault()
-        setAgentDrawerOpen(!agentDrawerOpen)
+        if (navSection !== 'agent') setAgentDrawerOpen(!agentDrawerOpen)
       } else if (e.key === ',') {
         e.preventDefault()
         setNavSection('settings')
@@ -126,8 +132,8 @@ export default function App(): React.ReactElement {
 
   if (!initialized) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#F7F7F5] dark:bg-[#141518] text-zinc-500 dark:text-zinc-400 text-[13px]">
-        正在加载 AE Studio 工作空间…
+      <div className="h-screen w-screen flex items-center justify-center bg-[#F7F7F5] dark:bg-[#111214] text-zinc-400 text-[13px]">
+        加载中…
       </div>
     )
   }
@@ -138,32 +144,34 @@ export default function App(): React.ReactElement {
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
     >
-      {/* Left Translucent macOS Sidebar */}
+      {/* Fixed Left macOS Translucent Sidebar */}
       {!sidebarCollapsed && <Sidebar />}
 
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 h-full flex flex-col bg-[#F7F7F5] dark:bg-[#141518]">
-        {/* Unified macOS Native Top Toolbar */}
+      {/* Main Content Shell */}
+      <div className="flex-1 min-w-0 h-full flex flex-col bg-[#F7F7F5] dark:bg-[#111214]">
+        {/* Fixed Unified Top Toolbar (Zero competing Primary CTA) */}
         <header
-          className={`h-11 shrink-0 pr-3.5 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/85 dark:bg-[#18191D]/90 backdrop-blur-md flex items-center justify-between gap-3 app-drag ${
-            sidebarCollapsed && platform === 'darwin' ? 'pl-[80px]' : 'pl-3.5'
+          className={`h-11 shrink-0 pr-3 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/90 dark:bg-[#141518]/95 flex items-center justify-between gap-3 app-drag ${
+            sidebarCollapsed && platform === 'darwin' ? 'pl-[80px]' : 'pl-3'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <button
+              type="button"
               onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
               title="切换侧边栏 (⌘\)"
-              className="app-no-drag w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              aria-label="切换侧边栏"
+              className="app-no-drag w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors"
             >
               <PanelLeft className="w-4 h-4" />
             </button>
 
             {navSection === 'project-workspace' && activeProject ? (
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => setNavSection('projects')}
-                  className="app-no-drag text-[12px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors shrink-0 hidden sm:inline"
+                  className="app-no-drag text-[12px] text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors shrink-0 hidden sm:inline"
                 >
                   项目
                 </button>
@@ -176,58 +184,72 @@ export default function App(): React.ReactElement {
                     · {activeClient.name}
                   </span>
                 )}
-                <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:bg-emerald-500/15 dark:text-emerald-300 text-[11px] font-medium shrink-0 hidden lg:inline">
-                  {EVENT_DOMAIN_PRESETS[activeProject.eventType].shortLabel}
+                <span className="text-[11px] text-zinc-400 shrink-0 hidden lg:inline">
+                  · {EVENT_DOMAIN_PRESETS[activeProject.eventType].shortLabel}
                 </span>
               </div>
             ) : (
               <span className="text-[13px] font-semibold text-zinc-800 dark:text-zinc-100">
-                {navSection === 'projects'
-                  ? '活动项目总览'
-                  : navSection === 'clients'
-                    ? '客户大脑 · Brand Hub'
-                    : navSection === 'library'
-                      ? '个人灵感与案例库'
-                      : 'AI 本地 Agent 与模型路由'}
+                {navSection === 'agent'
+                  ? 'Agent'
+                  : navSection === 'projects'
+                    ? '项目'
+                    : navSection === 'clients'
+                      ? '客户大脑'
+                      : navSection === 'library'
+                        ? '资产库'
+                        : '设置'}
               </span>
             )}
           </div>
 
-          {/* Right Toolbar Actions */}
-          <div className="flex items-center gap-1.5 app-no-drag shrink-0">
+          {/* Right Toolbar Actions (Strictly Ghost / Overflow, never solid brand fill) */}
+          <div className="flex items-center gap-1 app-no-drag shrink-0">
             {navSection === 'project-workspace' && activeProject && (
-              <button
-                onClick={() => void window.aeStudio.openProjectFolder(activeProject.id)}
-                title="打开本地项目文件夹（含 Agent 上下文与导出文件）"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">本地目录</span>
-              </button>
+              <OverflowMenu
+                label="项目更多操作"
+                items={[
+                  {
+                    id: 'open-in-agent',
+                    label: '在 Agent 中对话',
+                    icon: <MessageSquare className="w-3.5 h-3.5" />,
+                    onSelect: () => openAgentWithProject(activeProject.id)
+                  },
+                  {
+                    id: 'open-folder',
+                    label: '打开本地项目目录',
+                    icon: <FolderOpen className="w-3.5 h-3.5" />,
+                    onSelect: () => void window.aeStudio.openProjectFolder(activeProject.id)
+                  }
+                ]}
+              />
             )}
 
-            <button
-              onClick={() => setAgentDrawerOpen(!agentDrawerOpen)}
-              title="打开或收起 AI 协作者抽屉 (⌘I)"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors ${
-                agentDrawerOpen || isAgentRunning
-                  ? 'bg-[#225d4e] text-white'
-                  : 'border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-zinc-700 dark:text-zinc-200 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300'
-              }`}
-            >
-              {isAgentRunning ? (
-                <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-              ) : (
-                <Bot className="w-3.5 h-3.5" />
-              )}
-              <span>{isAgentRunning ? 'AI 推演中' : 'AI 协作者'}</span>
-              <PanelRight className="w-3.5 h-3.5 opacity-65" />
-            </button>
+            {navSection !== 'agent' && (
+              <button
+                type="button"
+                onClick={() => setAgentDrawerOpen(!agentDrawerOpen)}
+                title="切换右侧协作者 (⌘I)"
+                className={`h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[12px] transition-colors ${
+                  agentDrawerOpen || isAgentRunning
+                    ? 'bg-black/[0.07] dark:bg-white/[0.1] text-[#225d4e] dark:text-emerald-300 font-medium'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                }`}
+              >
+                {isAgentRunning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Bot className="w-3.5 h-3.5" />
+                )}
+                <span>{isAgentRunning ? '推演中' : '协作者'}</span>
+              </button>
+            )}
           </div>
         </header>
 
-        {/* Main Workspace Canvas */}
+        {/* Main Workspace Viewport (Locked, inner views manage local scroll) */}
         <main className="flex-1 min-h-0 overflow-hidden">
+          {navSection === 'agent' && <AgentLandingView />}
           {navSection === 'projects' && <ProjectsOverview />}
           {navSection === 'clients' && <ClientsView />}
           {navSection === 'library' && <LibraryView />}
@@ -241,33 +263,33 @@ export default function App(): React.ReactElement {
               {activeStage === 'execution' && <ExecutionView project={activeProject} />}
             </>
           )}
-          {navSection === 'project-workspace' && !activeProject && <ProjectsOverview />}
+          {navSection === 'project-workspace' && !activeProject && <AgentLandingView />}
         </main>
       </div>
 
-      {/* Right Collapsible Agent Copilot Drawer */}
-      <AgentCopilotDrawer />
+      {/* Collapsible Right Copilot Drawer (Hidden on Agent Landing View) */}
+      {navSection !== 'agent' && <AgentCopilotDrawer />}
 
-      {/* Overlays */}
+      {/* Modals */}
       <CommandPalette />
       <NewProjectModal />
 
-      {/* macOS Floating Toasts */}
+      {/* Minimal Flat Floating Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-2 pointer-events-none">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-1.5 pointer-events-none">
           {toasts.map((t) => (
             <div
               key={t.id}
               role="status"
               onClick={() => dismissToast(t.id)}
-              className="pointer-events-auto cursor-pointer flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-900/92 dark:bg-zinc-100/95 text-white dark:text-zinc-900 text-[12.5px] shadow-xl backdrop-blur-md"
+              className="pointer-events-auto cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-lg border border-black/[0.12] dark:border-white/[0.12] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[12px] shadow-sm"
             >
               {t.tone === 'error' ? (
-                <AlertCircle className="w-3.5 h-3.5 text-rose-400 dark:text-rose-600" />
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 dark:text-rose-600 shrink-0" />
               ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600 shrink-0" />
               )}
-              <span className="max-w-[520px] truncate">{t.message}</span>
+              <span className="max-w-[460px] truncate">{t.message}</span>
             </div>
           ))}
         </div>

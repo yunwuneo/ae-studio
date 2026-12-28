@@ -1,5 +1,5 @@
 import React from 'react'
-import { Copy, Download } from 'lucide-react'
+import { Copy } from 'lucide-react'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type { ClientProfile, Project } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
@@ -10,7 +10,7 @@ interface OutlinePanelProps {
 }
 
 export const OutlinePanel: React.FC<OutlinePanelProps> = ({ project, client }) => {
-  const { exportProject, notify } = useWorkspaceStore()
+  const { notify } = useWorkspaceStore()
   const preset = EVENT_DOMAIN_PRESETS[project.eventType]
 
   const buildText = (): string => {
@@ -41,65 +41,49 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ project, client }) =
 
   const handleCopy = async (): Promise<void> => {
     await navigator.clipboard.writeText(buildText())
-    notify('已复制完整结构化方案大纲，可直接粘贴发给客户对焦', 'success')
+    notify('已复制方案大纲', 'success')
   }
 
   return (
-    <div className="h-full overflow-y-auto px-8 py-6 selectable">
-      <div className="max-w-4xl mx-auto space-y-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-[16px] font-semibold text-zinc-900 dark:text-zinc-100">
-              方案结构化文字大纲
-            </h3>
-            <p className="text-[12px] text-zinc-400">
-              适合快速复制发微信/飞书/邮件和客户提前对方向，减少做完 60 页 PPT 被推翻的风险
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] hover:bg-zinc-50 text-[12px] text-zinc-700 dark:text-zinc-200"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              一键复制文本
-            </button>
-            <button
-              onClick={() => void exportProject('md')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] text-white text-[12px] font-medium"
-            >
-              <Download className="w-3.5 h-3.5" />
-              导出 .md
-            </button>
-          </div>
-        </div>
-
-        <article className="rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1C1D22] p-7 space-y-6 text-[13.5px] leading-relaxed">
-          <div className="pb-4 border-b border-black/[0.06] dark:border-white/[0.07]">
-            <div className="text-[11.5px] font-medium text-[#225d4e] dark:text-emerald-400">
-              {client?.name || '客策一体提案'} · {preset.label}
+    <div className="h-full overflow-y-auto px-6 py-6 bg-[#F7F7F5] dark:bg-[#111214] selectable">
+      <div className="max-w-[820px] mx-auto space-y-6">
+        <div className="pb-4 border-b border-black/[0.07] dark:border-white/[0.08] flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-[11.5px] text-zinc-400">
+              {client?.name || '提案大纲'} · {preset.shortLabel}
             </div>
-            <h1 className="text-[20px] font-bold text-zinc-900 dark:text-zinc-100 mt-1">
+            <h1 className="text-[19px] font-semibold text-zinc-900 dark:text-zinc-50">
               {project.name}
             </h1>
-            <div className="text-[12px] text-zinc-500 mt-1.5">
-              {project.city} · {project.venueType} ({project.venueAreaSqm}㎡) · 预算 ¥
-              {(project.budgetMin / 10000).toFixed(0)}-{(project.budgetMax / 10000).toFixed(0)} 万
+            <div className="text-[12px] text-zinc-500 tabular-nums">
+              {project.city} · {project.venueAreaSqm}㎡ · ¥{(project.budgetMin / 10000).toFixed(0)}–
+              {(project.budgetMax / 10000).toFixed(0)}万
             </div>
           </div>
 
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] hover:border-[#225d4e]/50 text-[12px] text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            复制全文
+          </button>
+        </div>
+
+        <div className="divide-y divide-black/[0.07] dark:divide-white/[0.08] text-[13.5px] leading-relaxed">
           {project.strategies.map((dir) => (
-            <section key={dir.id} className="space-y-2.5">
+            <section key={dir.id} className="py-5 first:pt-0 space-y-2.5">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-md bg-[#225d4e]/10 text-[#225d4e] dark:text-emerald-300 text-[11.5px] font-semibold">
-                  {dir.label}
+                <span className="text-[11.5px] font-medium text-[#225d4e] dark:text-emerald-300">
+                  {dir.isPrimary ? '主推' : dir.label}
                 </span>
-                <h2 className="text-[16px] font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 className="text-[15.5px] font-semibold text-zinc-900 dark:text-zinc-100">
                   {dir.title}
                 </h2>
               </div>
               <p className="text-zinc-600 dark:text-zinc-300">
-                <strong className="text-zinc-900 dark:text-zinc-100">核心口号：</strong>
+                <strong className="text-zinc-900 dark:text-zinc-100">Slogan：</strong>
                 {dir.slogan}
               </p>
               <p className="text-zinc-600 dark:text-zinc-300">
@@ -107,22 +91,22 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ project, client }) =
                 {dir.bigIdea}
               </p>
               <p className="text-zinc-600 dark:text-zinc-300">
-                <strong className="text-zinc-900 dark:text-zinc-100">视觉与材质：</strong>
+                <strong className="text-zinc-900 dark:text-zinc-100">视觉定调：</strong>
                 {dir.visualDirection}
               </p>
-              <div className="pl-3 border-l-2 border-[#225d4e]/30 space-y-1 text-[12.5px] text-zinc-600 dark:text-zinc-300">
+              <div className="pl-3 border-l border-black/[0.1] dark:border-white/[0.12] space-y-1 text-[12.5px] text-zinc-600 dark:text-zinc-300">
                 {dir.spatialZones.map((z) => (
                   <div key={z.id}>
-                    <strong>
+                    <span className="font-medium text-zinc-800 dark:text-zinc-200">
                       {z.name} ({z.areaRatio})：
-                    </strong>
-                    {z.purpose}（工艺：{z.craftHint}）
+                    </span>
+                    {z.purpose}
                   </div>
                 ))}
               </div>
             </section>
           ))}
-        </article>
+        </div>
       </div>
     </div>
   )

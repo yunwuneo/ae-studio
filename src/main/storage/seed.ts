@@ -124,28 +124,28 @@ export function createDefaultSettings(): AISettings {
         enabled: false,
         baseUrl: 'https://api.openai.com/v1',
         apiKey: '',
-        defaultModel: 'gpt-4.1'
+        defaultModel: 'gpt-6.2-sol'
       },
       'api-anthropic': {
         kind: 'api-anthropic',
         enabled: false,
         baseUrl: 'https://api.anthropic.com',
         apiKey: '',
-        defaultModel: 'claude-sonnet-4-5'
+        defaultModel: 'claude-sonnet-4.6'
       },
       'api-gemini': {
         kind: 'api-gemini',
         enabled: false,
         baseUrl: 'https://generativelanguage.googleapis.com',
         apiKey: '',
-        defaultModel: 'gemini-2.5-pro'
+        defaultModel: 'gemini-4-pro'
       },
       'api-image': {
         kind: 'api-image',
         enabled: false,
         baseUrl: 'https://api.openai.com/v1',
         apiKey: '',
-        defaultModel: 'gpt-image-1'
+        defaultModel: 'gpt-image-2'
       },
       'builtin-demo': {
         kind: 'builtin-demo',
@@ -153,6 +153,13 @@ export function createDefaultSettings(): AISettings {
       }
     },
     routing: {
+      agent_chat: {
+        capability: 'agent_chat',
+        primary: 'local-antigravity',
+        fallback: 'local-codex',
+        modelOverride: 'gemini-4-pro',
+        reasoningEffort: 'high'
+      },
       brief_decode: {
         capability: 'brief_decode',
         primary: 'local-antigravity',

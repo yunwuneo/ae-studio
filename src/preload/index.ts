@@ -14,11 +14,15 @@ const api: AEStudioAPI = {
   importBriefFile: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_IMPORT_BRIEF_FILE, projectId),
   importBriefByPath: (projectId, sourceFilePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROJECT_IMPORT_BRIEF_PATH, projectId, sourceFilePath),
+  pickBriefFiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_PICK_BRIEF_FILES),
   openProjectFolder: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_OPEN_FOLDER, projectId),
   updateSettings: (settings) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, settings),
   detectProviders: () => ipcRenderer.invoke(IPC_CHANNELS.AI_DETECT_PROVIDERS),
   testProvider: (kind) => ipcRenderer.invoke(IPC_CHANNELS.AI_TEST_PROVIDER, kind),
   runAgentTask: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_RUN_TASK, input),
+  sendAgentChat: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_SEND_CHAT, input),
+  saveAgentThread: (thread) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_THREAD_SAVE, thread),
+  deleteAgentThread: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_THREAD_DELETE, threadId),
   cancelAgentRun: (runId) => ipcRenderer.invoke(IPC_CHANNELS.AI_CANCEL_RUN, runId),
   onAgentStreamEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, data: AgentStreamEvent): void => {
