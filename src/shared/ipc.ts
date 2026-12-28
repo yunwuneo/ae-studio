@@ -14,6 +14,7 @@ import type {
   AgentRunRecord,
   AgentStreamEvent,
   AgentThread,
+  AppLaunchContext,
   ClientProfile,
   CreateProjectInput,
   ExportResult,
@@ -75,7 +76,8 @@ export const IPC_CHANNELS = {
   EXPORT_XLSX: 'export:xlsx',
   EXPORT_MARKDOWN: 'export:markdown',
   SHELL_OPEN_EXTERNAL: 'shell:open-external',
-  APP_GET_PLATFORM: 'app:get-platform'
+  APP_GET_PLATFORM: 'app:get-platform',
+  APP_GET_LAUNCH_CONTEXT: 'app:get-launch-context'
 } as const
 
 export interface ImportBriefResult {
@@ -127,6 +129,7 @@ export interface LibraryAPI {
 
 export interface AEStudioAPI extends LibraryAPI {
   getPlatform: () => Promise<NodeJS.Platform>
+  getLaunchContext: () => Promise<AppLaunchContext>
   getPathForFile: (file: File) => string
   getWorkspaceState: () => Promise<WorkspaceStateSnapshot>
   saveClient: (client: ClientProfile) => Promise<ClientProfile>
