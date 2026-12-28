@@ -16,6 +16,7 @@ import {
   SetLibraryCoverBytesInputSchema,
   type AIProviderKind,
   type AISettings,
+  type AppLaunchContext,
   type ClientProfile,
   type CreateProjectInput,
   type Project,
@@ -170,11 +171,13 @@ export function registerIpcHandlers(
   store: LocalWorkspaceStore,
   aiRuntime: AIRuntimeService,
   research: ResearchService,
-  getMainWindow: () => BrowserWindow | null
+  getMainWindow: () => BrowserWindow | null,
+  launchContext: AppLaunchContext
 ): void {
   registerLibraryHandlers(store, getMainWindow)
 
   ipcMain.handle(IPC_CHANNELS.APP_GET_PLATFORM, () => process.platform)
+  ipcMain.handle(IPC_CHANNELS.APP_GET_LAUNCH_CONTEXT, () => launchContext)
 
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_GET_STATE, () => store.getSnapshot())
 

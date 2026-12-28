@@ -206,9 +206,14 @@ export class LocalWorkspaceStore {
         const recovered = projects.length !== parsed.projects.length || clients.length !== parsed.clients.length
         if (recovered) this.backupCorruptWorkspace('已跳过损坏的项目或客户记录')
         const defaults = createDefaultSettings()
+        const hasPersistedOnboardingFlag =
+          typeof parsed.settings?.onboardingCompleted === 'boolean'
         parsed.settings = {
           ...defaults,
           ...(parsed.settings ?? {}),
+          onboardingCompleted: hasPersistedOnboardingFlag
+            ? parsed.settings.onboardingCompleted
+            : true,
           providers: { ...defaults.providers, ...parsed.settings?.providers },
           routing: { ...defaults.routing, ...parsed.settings?.routing }
         }

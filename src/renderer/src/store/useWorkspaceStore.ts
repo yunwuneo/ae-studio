@@ -263,6 +263,12 @@ function upsertLibraryItems(current: LibraryItem[], incoming: LibraryItem[]): Li
 
 interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   initialized: boolean
+  bootPhase: 'workspace' | 'agents' | 'ready'
+  splashVisible: boolean
+  splashReplayNonce: number
+  onboardingDevMode: boolean
+  onboardingOpen: boolean
+  isDetectingProviders: boolean
   platform: NodeJS.Platform
   dataDir: string
   clients: ClientProfile[]
@@ -308,7 +314,14 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   toasts: ToastItem[]
 
   bootstrap: () => Promise<void>
-  refreshDetections: () => Promise<void>
+  dismissSplash: () => void
+  replaySplash: () => void
+  completeOnboarding: (
+    nextSettings: AISettings,
+    destination?: 'agent' | 'sample-project'
+  ) => Promise<void>
+  reopenOnboarding: (opts?: { replaySplash?: boolean }) => void
+  refreshDetections: (opts?: { silent?: boolean }) => Promise<ProviderDetectionResult[]>
   setNavSection: (section: NavSection) => void
   openLibrary: (context?: LibraryNavContext) => void
   consumeLibraryNavContext: () => LibraryNavContext | null
@@ -350,7 +363,7 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   updateProject: (project: Project) => Promise<void>
   replaceProjectState: (project: Project) => void
   deleteProject: (projectId: string) => Promise<void>
-  updateSettings: (settings: AISettings) => Promise<void>
+  updateSettings: (settings: AISettings, opts?: { silent?: boolean }) => Promise<void>
   setActiveAgentModel: (patch: {
     provider?: AIProviderKind
     model?: string
@@ -446,6 +459,12 @@ const initialThread = createEmptyThread()
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   initialized: false,
+  bootPhase: 'workspace',
+  splashVisible: true,
+  splashReplayNonce: 0,
+  onboardingDevMode: false,
+  onboardingOpen: false,
+  isDetectingProviders: false,
   platform: 'darwin',
   dataDir: '',
   clients: [],
@@ -490,103 +509,180 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   toasts: [],
 
   bootstrap: async () => {
-    const [platform, snapshot, detections] = await Promise.all([
-      window.aeStudio.getPlatform(),
-      window.aeStudio.getWorkspaceState(),
-      window.aeStudio.detectProviders()
+    const [launchContext, snapshot] = await Promise.all([
+      window.aeStudio.getLaunchContext(),
+      window.aeStudio.getWorkspaceState()
     ])
     const firstProject = snapshot.projects[0] || null
     const freshThread = createEmptyThread()
     const persistedThreads = (snapshot.agentThreads || []).filter((t) => t.messages.length > 0)
-
-    // Reconcile stale chat routing model/provider against live detected harnesses
-    // (including migrating legacy effort-suffixed model IDs like "Gemini Neon (High)")
-    let reconciledSettings = snapshot.settings
-    const chatRule = reconciledSettings.routing.agent_chat
-    if (chatRule) {
-      const curDet = detections.find((d) => d.kind === chatRule.primary)
-      const fallbackDet =
-        detections.find((d) => d.category === 'local-agent' && d.available) ||
-        detections.find((d) => d.available)
-      const targetDet = curDet?.available ? curDet : fallbackDet
-      if (targetDet) {
-        const models = targetDet.models || []
-        const rawOverride = chatRule.modelOverride || ''
-        const suffixMatch = rawOverride.match(
-          /\s*\((low|medium|med|high|xhigh|extra\s*high|extra|max|ultra)\)\s*$/i
-        )
-        const baseOverride = suffixMatch
-          ? rawOverride.slice(0, suffixMatch.index).trim()
-          : rawOverride
-        const rawEffortWord = suffixMatch?.[1]?.toLowerCase()
-        const extractedEffort: ReasoningEffort | undefined =
-          rawEffortWord === 'med'
-            ? 'medium'
-            : rawEffortWord === 'extra' || rawEffortWord === 'extra high'
-              ? 'xhigh'
-              : (rawEffortWord as ReasoningEffort | undefined)
-
-        const matchedModel = models.find(
-          (m) =>
-            m.id.toLowerCase() === rawOverride.toLowerCase() ||
-            m.id.toLowerCase() === baseOverride.toLowerCase() ||
-            m.label.toLowerCase() === baseOverride.toLowerCase()
-        )
-        const nextPrimary = targetDet.kind
-        const nextModel = matchedModel?.id || targetDet.defaultModel || models[0]?.id
-        const modelEfforts = matchedModel?.efforts
-        const candidateEffort = extractedEffort || chatRule.reasoningEffort
-        const nextEffort =
-          modelEfforts && modelEfforts.length === 0
-            ? undefined
-            : candidateEffort && (!modelEfforts || modelEfforts.includes(candidateEffort))
-              ? candidateEffort
-              : matchedModel?.defaultEffort || targetDet.defaultEffort
-
-        if (
-          nextPrimary !== chatRule.primary ||
-          nextModel !== chatRule.modelOverride ||
-          nextEffort !== chatRule.reasoningEffort
-        ) {
-          reconciledSettings = {
-            ...reconciledSettings,
-            routing: {
-              ...reconciledSettings.routing,
-              agent_chat: {
-                ...chatRule,
-                primary: nextPrimary,
-                modelOverride: nextModel,
-                reasoningEffort: nextEffort
-              }
-            }
-          }
-        }
-      }
-    }
+    const shouldOnboard =
+      launchContext.onboardingDevMode || !snapshot.settings.onboardingCompleted
 
     set({
       initialized: true,
-      platform,
+      bootPhase: 'agents',
+      isDetectingProviders: true,
+      platform: launchContext.platform,
+      onboardingDevMode: launchContext.onboardingDevMode,
+      onboardingOpen: shouldOnboard,
       dataDir: snapshot.dataDir,
       clients: snapshot.clients,
       projects: snapshot.projects,
       libraryItems: snapshot.libraryItems,
-      settings: reconciledSettings,
+      settings: snapshot.settings,
       recentRuns: snapshot.recentRuns,
       agentThreads: [freshThread, ...persistedThreads],
       activeThreadId: freshThread.id,
-      detections,
       activeProjectId: firstProject?.id ?? null,
       activeStage: firstProject?.stage ?? 'brief',
       navSection: 'agent',
       selectedSlideId: firstProject?.deckSlides[0]?.id ?? null
     })
+
+    try {
+      const detections = await window.aeStudio.detectProviders()
+      const currentSettings = get().settings || snapshot.settings
+      let reconciledSettings = currentSettings
+
+      // Reconcile stale chat routing model/provider against live detected harnesses
+      // (only when not actively editing inside onboarding wizard)
+      const chatRule = reconciledSettings.routing.agent_chat
+      if (chatRule && !get().onboardingOpen) {
+        const curDet = detections.find((d) => d.kind === chatRule.primary)
+        const fallbackDet =
+          detections.find((d) => d.category === 'local-agent' && d.available) ||
+          detections.find((d) => d.available)
+        const targetDet = curDet?.available ? curDet : fallbackDet
+        if (targetDet) {
+          const models = targetDet.models || []
+          const rawOverride = chatRule.modelOverride || ''
+          const suffixMatch = rawOverride.match(
+            /\s*\((low|medium|med|high|xhigh|extra\s*high|extra|max|ultra)\)\s*$/i
+          )
+          const baseOverride = suffixMatch
+            ? rawOverride.slice(0, suffixMatch.index).trim()
+            : rawOverride
+          const rawEffortWord = suffixMatch?.[1]?.toLowerCase()
+          const extractedEffort: ReasoningEffort | undefined =
+            rawEffortWord === 'med'
+              ? 'medium'
+              : rawEffortWord === 'extra' || rawEffortWord === 'extra high'
+                ? 'xhigh'
+                : (rawEffortWord as ReasoningEffort | undefined)
+
+          const matchedModel = models.find(
+            (m) =>
+              m.id.toLowerCase() === rawOverride.toLowerCase() ||
+              m.id.toLowerCase() === baseOverride.toLowerCase() ||
+              m.label.toLowerCase() === baseOverride.toLowerCase()
+          )
+          const nextPrimary = targetDet.kind
+          const nextModel = matchedModel?.id || targetDet.defaultModel || models[0]?.id
+          const modelEfforts = matchedModel?.efforts
+          const candidateEffort = extractedEffort || chatRule.reasoningEffort
+          const nextEffort =
+            modelEfforts && modelEfforts.length === 0
+              ? undefined
+              : candidateEffort && (!modelEfforts || modelEfforts.includes(candidateEffort))
+                ? candidateEffort
+                : matchedModel?.defaultEffort || targetDet.defaultEffort
+
+          if (
+            nextPrimary !== chatRule.primary ||
+            nextModel !== chatRule.modelOverride ||
+            nextEffort !== chatRule.reasoningEffort
+          ) {
+            reconciledSettings = {
+              ...reconciledSettings,
+              routing: {
+                ...reconciledSettings.routing,
+                agent_chat: {
+                  ...chatRule,
+                  primary: nextPrimary,
+                  modelOverride: nextModel,
+                  reasoningEffort: nextEffort
+                }
+              }
+            }
+          }
+        }
+      }
+
+      set({
+        detections,
+        settings: reconciledSettings,
+        isDetectingProviders: false,
+        bootPhase: 'ready'
+      })
+    } catch {
+      set({
+        isDetectingProviders: false,
+        bootPhase: 'ready'
+      })
+    }
   },
 
-  refreshDetections: async () => {
-    const detections = await window.aeStudio.detectProviders()
-    set({ detections })
-    get().notify('已完成本机 AI Agent 与模型列表刷新', 'info')
+  dismissSplash: () => set({ splashVisible: false }),
+
+  replaySplash: () =>
+    set((s) => ({
+      splashVisible: true,
+      splashReplayNonce: s.splashReplayNonce + 1
+    })),
+
+  completeOnboarding: async (nextSettings, destination = 'agent') => {
+    const finalized: AISettings = {
+      ...nextSettings,
+      onboardingCompleted: true,
+      onboardingCompletedAt: new Date().toISOString()
+    }
+    const saved = await window.aeStudio.updateSettings(finalized)
+    const firstProject = get().projects[0] || null
+    set({
+      settings: saved,
+      onboardingOpen: false,
+      ...(destination === 'sample-project' && firstProject
+        ? {
+            navSection: 'project-workspace' as const,
+            activeProjectId: firstProject.id,
+            activeStage: firstProject.stage,
+            selectedMindmapNodeId: firstProject.mindmap.nodes[0]?.id ?? null,
+            selectedSlideId: firstProject.deckSlides[0]?.id ?? null
+          }
+        : {
+            navSection: 'agent' as const
+          })
+    })
+  },
+
+  reopenOnboarding: (opts) =>
+    set((s) => ({
+      onboardingOpen: true,
+      commandPaletteOpen: false,
+      newProjectModalOpen: false,
+      agentDrawerOpen: false,
+      ...(opts?.replaySplash
+        ? {
+            splashVisible: true,
+            splashReplayNonce: s.splashReplayNonce + 1
+          }
+        : {})
+    })),
+
+  refreshDetections: async (opts) => {
+    set({ isDetectingProviders: true })
+    try {
+      const detections = await window.aeStudio.detectProviders()
+      set({ detections, isDetectingProviders: false })
+      if (!opts?.silent) {
+        get().notify('已完成本机 AI Agent 与模型列表刷新', 'info')
+      }
+      return detections
+    } catch (error) {
+      set({ isDetectingProviders: false })
+      throw error
+    }
   },
 
   setNavSection: (navSection) =>
@@ -1237,10 +1333,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     return result
   },
 
-  updateSettings: async (settings) => {
+  updateSettings: async (settings, opts) => {
     const saved = await window.aeStudio.updateSettings(settings)
     set({ settings: saved })
-    get().notify('设置已保存', 'success')
+    if (!opts?.silent) {
+      get().notify('设置已保存', 'success')
+    }
   },
 
   setActiveAgentModel: async (patch) => {
