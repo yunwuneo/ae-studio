@@ -499,6 +499,14 @@ export interface AISettings {
   routing: Record<AICapability, AIRoutingRule>
   workspaceRootDir?: string
   theme: 'system' | 'light' | 'dark'
+  onboardingCompleted?: boolean
+  onboardingCompletedAt?: string
+}
+
+export interface AppLaunchContext {
+  platform: NodeJS.Platform
+  onboardingDevMode: boolean
+  launchFlags: string[]
 }
 
 export type AgentStreamPayload =

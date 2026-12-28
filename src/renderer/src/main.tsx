@@ -8,3 +8,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>
 )
+
+// Remove zero-JS pre-paint splash after React paints the live LaunchSplash
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    const pre = document.getElementById('boot-prepaint')
+    if (pre) pre.remove()
+  })
+})

@@ -91,3 +91,155 @@
   from { transform: translateX(100%); }
   to { transform: translateX(0); }
 }
+
+/* Architectural spatial drafting grid for Splash & Onboarding */
+.ae-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(24, 24, 27, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 24, 27, 0.042) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 46%, transparent 74%);
+  -webkit-mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 46%, transparent 74%);
+}
+
+html.dark .ae-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(244, 244, 245, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 244, 245, 0.042) 1px, transparent 1px);
+}
+
+@keyframes ae-stroke-draw {
+  from {
+    stroke-dashoffset: 100;
+    opacity: 0.2;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes ae-facet-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ae-tick-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+
+@keyframes ae-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ae-rule-expand {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes ae-progress-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes ae-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ae-animate-stroke {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: ae-stroke-draw 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ae-animate-stroke-inner {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: ae-stroke-draw 560ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+}
+
+.ae-animate-facet {
+  transform-origin: 32px 26px;
+  opacity: 0;
+  animation: ae-facet-in 520ms cubic-bezier(0.16, 1, 0.3, 1) 360ms forwards;
+}
+
+.ae-animate-tick {
+  opacity: 0;
+  animation: ae-tick-in 420ms ease-out 420ms forwards;
+}
+
+.ae-animate-rise {
+  opacity: 0;
+  animation: ae-rise-in 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ae-animate-rule {
+  transform-origin: center;
+  opacity: 0;
+  animation: ae-rule-expand 520ms cubic-bezier(0.22, 1, 0.36, 1) 340ms forwards;
+}
+
+.ae-animate-sweep {
+  animation: ae-progress-sweep 1250ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ae-animate-step {
+  animation: ae-step-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ae-animate-stroke,
+  .ae-animate-stroke-inner,
+  .ae-animate-facet,
+  .ae-animate-tick,
+  .ae-animate-rise,
+  .ae-animate-rule,
+  .ae-animate-step {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  .ae-animate-sweep {
+    animation: none !important;
+    transform: none !important;
+    width: 100% !important;
+  }
+}
