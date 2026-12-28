@@ -49,9 +49,7 @@ export function documentFormat(ext = '') {
   return { label: format.toUpperCase() || '文档', tone: DOCUMENT_TONES[format] ?? textFormat }
 }
 
-export function shortcut(platform: string, key: string): string {
-  return platform === 'darwin' ? `⌘${key}` : `Ctrl+${key}`
-}
+export { shortcut } from '../../components/ui/shortcut'
 
 export function fileManagerLabel(platform: string): string {
   return platform === 'darwin' ? '在访达中显示' : '在资源管理器中显示'
@@ -75,13 +73,14 @@ export const SURFACE = `${SURFACE_BASE} ${SURFACE_BORDER_DEFAULT}`
 export const DIVIDER = 'border-black/[0.07] dark:border-white/[0.08]'
 export const INPUT_BASE = 'min-w-0 rounded-lg border border-black/[0.1] bg-white outline-none focus:border-[#225d4e] dark:border-white/[0.12] dark:bg-[#1C1D22] dark:focus:border-emerald-500'
 export const INPUT = `${INPUT_BASE} px-2.5 py-1.5 text-xs`
-export const BUTTON_BASE = 'inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50'
+export const BUTTON_BASE = 'ae-press ae-btn-secondary inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50'
 export const BUTTON_IDLE = `${SURFACE_BORDER_DEFAULT} bg-white dark:bg-[#1C1D22] enabled:hover:border-[#225d4e]/50 dark:enabled:hover:border-emerald-400/50`
 export const BUTTON_ACTIVE = 'border-[#225d4e]/35 bg-[#225d4e]/10 text-[#225d4e] dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300'
+export const BUTTON_ACCENT_OUTLINE = 'border-[#225d4e]/40 bg-white text-[#225d4e] enabled:hover:border-[#225d4e]/70 enabled:hover:bg-[#225d4e]/[0.05] dark:border-emerald-400/35 dark:bg-[#1C1D22] dark:text-emerald-300 dark:enabled:hover:border-emerald-400/60 dark:enabled:hover:bg-emerald-500/10'
 export const BUTTON = `${BUTTON_BASE} ${BUTTON_IDLE}`
 export const BUTTON_DANGER = `${BUTTON_BASE} ${SURFACE_BORDER_DEFAULT} bg-white text-rose-700 enabled:hover:border-rose-500/50 enabled:hover:bg-rose-50 dark:bg-[#1C1D22] dark:text-rose-300 dark:enabled:hover:border-rose-400/50 dark:enabled:hover:bg-rose-500/10`
-export const PRIMARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#225d4e] px-3 py-1.5 text-xs font-medium text-white transition-colors enabled:hover:bg-[#1b4b3e] disabled:opacity-50'
-export const ICON_BUTTON_BASE = 'inline-flex shrink-0 items-center justify-center rounded-md disabled:opacity-40'
+export const PRIMARY = 'ae-btn-primary inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+export const ICON_BUTTON_BASE = 'ae-press inline-flex shrink-0 items-center justify-center rounded-md disabled:opacity-40'
 export const ICON_BUTTON_IDLE = 'text-zinc-500 hover:bg-black/[0.06] hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.09] dark:hover:text-zinc-100'
 export const ICON_BUTTON_DANGER = 'text-zinc-500 hover:bg-rose-500/10 hover:text-rose-700 dark:text-zinc-400 dark:hover:bg-rose-500/15 dark:hover:text-rose-300'
 export const ICON_BUTTON = `${ICON_BUTTON_BASE} ${ICON_BUTTON_IDLE} p-1.5`

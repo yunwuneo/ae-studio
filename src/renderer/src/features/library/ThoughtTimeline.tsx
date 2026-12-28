@@ -4,7 +4,7 @@ import type { LibraryItem, LibraryThought } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { Field } from './AssetFields'
 import { notifyError } from './capture'
-import { BUTTON, BUTTON_DANGER, DIVIDER, ICON_BUTTON, ICON_BUTTON_BASE, ICON_BUTTON_DANGER, INPUT, PRIMARY, formatAssetTime, shortcut } from './constants'
+import { BUTTON, BUTTON_ACCENT_OUTLINE, BUTTON_BASE, BUTTON_DANGER, DIVIDER, ICON_BUTTON, ICON_BUTTON_BASE, ICON_BUTTON_DANGER, INPUT, formatAssetTime, shortcut } from './constants'
 
 interface Props {
   item: LibraryItem
@@ -88,7 +88,7 @@ export function ThoughtTimeline({ item, onSummaryChange, onSummaryBlur }: Props)
             }}
           />
           <div className="flex justify-end">
-            <button type="button" className={PRIMARY} disabled={!message.trim() || busy || thoughts.length >= 500} onClick={send}><Send className="size-3" />记下想法 <span className="opacity-70">{shortcut(platform, platform === 'darwin' ? '↵' : 'Enter')}</span></button>
+            <button type="button" className={`${BUTTON_BASE} ${BUTTON_ACCENT_OUTLINE}`} disabled={!message.trim() || busy || thoughts.length >= 500} onClick={send}><Send className="size-3" />记下想法 <span className="opacity-70">{shortcut(platform, platform === 'darwin' ? '↵' : 'Enter')}</span></button>
           </div>
         </div>
 
@@ -124,7 +124,7 @@ export function ThoughtTimeline({ item, onSummaryChange, onSummaryBlur }: Props)
                     />
                     <div className="mt-1 flex justify-end gap-1">
                       <button data-library-inline-cancel type="button" className={ICON_BUTTON} aria-label="取消编辑" disabled={busy} onClick={() => setEditing(undefined)}><X className="size-3.5" /></button>
-                      <button type="button" className={PRIMARY} disabled={!editing.content.trim() || busy} onClick={save}><Check className="size-3.5" />保存</button>
+                      <button type="button" className={`${BUTTON_BASE} ${BUTTON_ACCENT_OUTLINE}`} disabled={!editing.content.trim() || busy} onClick={save}><Check className="size-3.5" />保存</button>
                     </div>
                   </>
                 ) : <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">{thought.content}</p>}

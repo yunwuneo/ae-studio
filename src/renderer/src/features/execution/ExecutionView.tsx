@@ -1,12 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle,
   Bot,
+  ChevronRight,
   Download,
-  Layers,
-  Loader2,
   Plus,
   RefreshCw,
+  Repeat,
   Sparkles,
   Trash2
 } from 'lucide-react'
@@ -18,20 +17,16 @@ import type {
   TimelineMilestone
 } from '@shared/types'
 import { OverflowMenu } from '../../components/ui/OverflowMenu'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer'
+import { Switch } from '../../components/ui/Switch'
+import { useReducedMotion } from '../../components/ui/motion'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { BudgetRuler } from './BudgetRuler'
+import { CostCompositionBar, type CostCategorySlice } from './CostCompositionBar'
+import { getDaysUntilDate, TimelineRail } from './TimelineRail'
 
-function formatCalendarDate(targetDate: string, daysBeforeEvent: number): string {
-  if (!targetDate) return '待定'
-  const dt = new Date(targetDate)
-  if (Number.isNaN(dt.getTime())) return '待定'
-  dt.setDate(dt.getDate() - daysBeforeEvent)
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
-}
-
-interface ExecutionViewProps {
-  project: Project
-}
+type SimulationLens = 'all' | 'no-optional' | 'must-only'
 
 type DrawerTarget =
   | { kind: 'budget'; id: string }
@@ -39,7 +34,80 @@ type DrawerTarget =
   | { kind: 'milestone'; id: string }
   | null
 
+interface ExecutionViewProps {
+  project: Project
+}
+
+const PRIORITY_META: Record<
+  BudgetItem['priority'],
+  { glyph: string; label: string; glyphClass: string }
+> = {
+  must: {
+    glyph: '●',
+    label: '必选',
+    glyphClass: 'text-[#225d4e] dark:text-emerald-400'
+  },
+  recommended: {
+    glyph: '◐',
+    label: '推荐',
+    glyphClass: 'text-amber-600 dark:text-amber-400'
+  },
+  optional: {
+    glyph: '○',
+    label: '备选',
+    glyphClass: 'text-zinc-500 dark:text-zinc-400'
+  }
+}
+
+function isIncludedInLens(item: BudgetItem, lens: SimulationLens): boolean {
+  if (lens === 'no-optional') return item.priority !== 'optional'
+  if (lens === 'must-only') return item.priority === 'must'
+  return true
+}
+
+function getNormalizedBudgetRange(item: BudgetItem): {
+  min: number
+  max: number
+  mid: number
+} {
+  const qty = Number.isFinite(item.quantity) ? Math.max(0, item.quantity) : 0
+  const rawMin = Number.isFinite(item.unitPriceMin) ? item.unitPriceMin : 0
+  const rawMax = Number.isFinite(item.unitPriceMax) ? item.unitPriceMax : 0
+  const lo = Math.max(0, Math.min(rawMin, rawMax))
+  const hi = Math.max(0, Math.max(rawMin, rawMax))
+  const min = qty * lo
+  const max = qty * hi
+  return { min, max, mid: (min + max) / 2 }
+}
+
+function formatWanShort(yuan: number): string {
+  const abs = Math.abs(yuan)
+  if (abs === 0) return '¥0'
+  if (abs >= 10000) {
+    const wan = abs / 10000
+    const s = wan >= 100 ? Math.round(wan).toString() : wan.toFixed(1).replace(/\.0$/, '')
+    return `${yuan < 0 ? '-' : ''}¥${s}万`
+  }
+  return `${yuan < 0 ? '-' : ''}¥${Math.round(abs).toLocaleString('zh-CN')}`
+}
+
+function formatRangeCompact(minVal: number, maxVal: number): string {
+  const min = Math.max(0, Math.min(minVal, maxVal))
+  const max = Math.max(0, minVal, maxVal)
+  if (max >= 10000) {
+    const minW = (min / 10000).toFixed(1).replace(/\.0$/, '')
+    const maxW = (max / 10000).toFixed(1).replace(/\.0$/, '')
+    if (minW === maxW) return `¥${maxW} 万`
+    return `¥${minW}–${maxW} 万`
+  }
+  const minI = Math.round(min)
+  const maxI = Math.round(max)
+  if (minI === maxI) return `¥${maxI.toLocaleString('zh-CN')}`
+  return `¥${minI.toLocaleString('zh-CN')}–${maxI.toLocaleString('zh-CN')}`
+}
+
 export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
+  const reducedMotion = useReducedMotion()
   const {
     executionSubView,
     setExecutionSubView,
@@ -47,24 +115,184 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
     runAgentTask,
     openCopilotWithPrompt,
     isAgentRunning,
-    exportProject
+    activeRunMeta,
+    exportProject,
+    notify
   } = useWorkspaceStore()
 
   const [drawerTarget, setDrawerTarget] = useState<DrawerTarget>(null)
+  const [simLens, setSimLens] = useState<SimulationLens>('all')
+  const [hoveredCategory, setHoveredCategory] = useState<string | null>(null)
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({})
+  const [collapsedZones, setCollapsedZones] = useState<Record<string, boolean>>({})
+  const [flashedId, setFlashedId] = useState<string | null>(null)
+  const flashTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     setDrawerTarget(null)
+    setSimLens('all')
+    setHoveredCategory(null)
+    setCollapsedCategories({})
+    setCollapsedZones({})
+    setFlashedId(null)
   }, [project.id])
 
-  const { materials, budgetItems, milestones, summaryNotes } = project.execution
-  const totalMin = budgetItems.reduce((sum, i) => sum + i.quantity * i.unitPriceMin, 0)
-  const totalMax = budgetItems.reduce((sum, i) => sum + i.quantity * i.unitPriceMax, 0)
-  const overBudget = totalMax > project.budgetMax
-  const tightBudget = !overBudget && totalMax > project.budgetMax * 0.92
-  const budgetUsagePct =
-    project.budgetMax > 0 ? Math.min(130, Math.round((totalMax / project.budgetMax) * 100)) : 0
-  const hasData = budgetItems.length > 0 || materials.length > 0
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current)
+      }
+    }
+  }, [])
 
+  const triggerFlash = useCallback((id: string): void => {
+    setFlashedId(id)
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current)
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashedId((cur) => (cur === id ? null : cur))
+      flashTimerRef.current = null
+    }, 950)
+  }, [])
+
+  const { materials, budgetItems, milestones, summaryNotes } = project.execution
+  const hasData = budgetItems.length > 0 || materials.length > 0
+  const isReplanning =
+    isAgentRunning &&
+    activeRunMeta?.capability === 'execution_plan' &&
+    activeRunMeta?.projectId === project.id
+
+  const daysUntilEvent = useMemo(
+    () => getDaysUntilDate(project.targetDate),
+    [project.targetDate]
+  )
+
+  // Budget aggregations (respecting pure-view simulation lens)
+  const effectiveLens: SimulationLens = simLens
+  const activeBudgetItems = useMemo(
+    () => budgetItems.filter((item) => isIncludedInLens(item, effectiveLens)),
+    [budgetItems, effectiveLens]
+  )
+
+  const allTotalMin = useMemo(
+    () => budgetItems.reduce((sum, i) => sum + getNormalizedBudgetRange(i).min, 0),
+    [budgetItems]
+  )
+  const allTotalMax = useMemo(
+    () => budgetItems.reduce((sum, i) => sum + getNormalizedBudgetRange(i).max, 0),
+    [budgetItems]
+  )
+  const simTotalMin = useMemo(
+    () => activeBudgetItems.reduce((sum, i) => sum + getNormalizedBudgetRange(i).min, 0),
+    [activeBudgetItems]
+  )
+  const simTotalMax = useMemo(
+    () => activeBudgetItems.reduce((sum, i) => sum + getNormalizedBudgetRange(i).max, 0),
+    [activeBudgetItems]
+  )
+  const simTotalMid = useMemo(
+    () => activeBudgetItems.reduce((sum, i) => sum + getNormalizedBudgetRange(i).mid, 0),
+    [activeBudgetItems]
+  )
+
+  const categoryGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        category: string
+        items: BudgetItem[]
+        simMin: number
+        simMax: number
+        simMid: number
+        fullMid: number
+        simCount: number
+      }
+    >()
+
+    for (const item of budgetItems) {
+      const key = item.category?.trim() || '未分类'
+      let group = map.get(key)
+      if (!group) {
+        group = {
+          category: key,
+          items: [],
+          simMin: 0,
+          simMax: 0,
+          simMid: 0,
+          fullMid: 0,
+          simCount: 0
+        }
+        map.set(key, group)
+      }
+      group.items.push(item)
+      const { min: itemMin, max: itemMax, mid: itemMid } = getNormalizedBudgetRange(item)
+      group.fullMid += itemMid
+      if (isIncludedInLens(item, effectiveLens)) {
+        group.simMin += itemMin
+        group.simMax += itemMax
+        group.simMid += itemMid
+        group.simCount += 1
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (b.simMid !== a.simMid) return b.simMid - a.simMid
+      return b.fullMid - a.fullMid
+    })
+  }, [budgetItems, effectiveLens])
+
+  const compositionSlices: CostCategorySlice[] = useMemo(() => {
+    const denom = simTotalMid > 0 ? simTotalMid : 1
+    return categoryGroups
+      .filter((g) => g.simMid > 0)
+      .map((g) => ({
+        category: g.category,
+        midTotal: g.simMid,
+        minTotal: g.simMin,
+        maxTotal: g.simMax,
+        percentage: (g.simMid / denom) * 100,
+        itemCount: g.simCount
+      }))
+  }, [categoryGroups, simTotalMid])
+
+  const flatBudgetOrder = useMemo(
+    () => categoryGroups.flatMap((g) => g.items),
+    [categoryGroups]
+  )
+
+  // Material groups by zoneName
+  const zoneGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      { zoneName: string; items: MaterialItem[]; maxLeadTime: number }
+    >()
+    for (const m of materials) {
+      const key = m.zoneName?.trim() || '未分区'
+      let group = map.get(key)
+      if (!group) {
+        group = { zoneName: key, items: [], maxLeadTime: 0 }
+        map.set(key, group)
+      }
+      group.items.push(m)
+      if (m.leadTimeDays > group.maxLeadTime) {
+        group.maxLeadTime = m.leadTimeDays
+      }
+    }
+    return Array.from(map.values())
+  }, [materials])
+
+  const flatMaterialOrder = useMemo(
+    () => zoneGroups.flatMap((g) => g.items),
+    [zoneGroups]
+  )
+
+  const sortedMilestones = useMemo(
+    () => [...milestones].sort((a, b) => b.daysBeforeEvent - a.daysBeforeEvent),
+    [milestones]
+  )
+
+  // Mutations
   const updateBudgetItem = (id: string, patch: Partial<BudgetItem>): void => {
     void updateProject({
       ...project,
@@ -92,14 +320,35 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
       ...project,
       execution: { ...project.execution, budgetItems: [...budgetItems, next] }
     })
+    setCollapsedCategories((prev) => ({ ...prev, [next.category]: false }))
+    triggerFlash(next.id)
     setDrawerTarget({ kind: 'budget', id: next.id })
   }
 
   const removeBudgetItem = (id: string): void => {
+    const idx = budgetItems.findIndex((b) => b.id === id)
+    if (idx < 0) return
+    const removed = budgetItems[idx]
     setDrawerTarget(null)
     void updateProject({
       ...project,
       execution: { ...project.execution, budgetItems: budgetItems.filter((b) => b.id !== id) }
+    })
+    notify(`已删除「${removed.name}」`, 'info', {
+      label: '撤销',
+      onClick: () => {
+        const latest = useWorkspaceStore
+          .getState()
+          .projects.find((p) => p.id === project.id)
+        if (!latest) return
+        if (latest.execution.budgetItems.some((b) => b.id === removed.id)) return
+        const restored = [...latest.execution.budgetItems]
+        restored.splice(Math.min(idx, restored.length), 0, removed)
+        void useWorkspaceStore.getState().updateProject({
+          ...latest,
+          execution: { ...latest.execution, budgetItems: restored }
+        })
+      }
     })
   }
 
@@ -132,23 +381,47 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
       ...project,
       execution: { ...project.execution, materials: [...materials, next] }
     })
+    setCollapsedZones((prev) => ({ ...prev, [next.zoneName]: false }))
+    triggerFlash(next.id)
     setDrawerTarget({ kind: 'material', id: next.id })
   }
 
   const removeMaterialItem = (id: string): void => {
+    const idx = materials.findIndex((m) => m.id === id)
+    if (idx < 0) return
+    const removed = materials[idx]
     setDrawerTarget(null)
     void updateProject({
       ...project,
       execution: { ...project.execution, materials: materials.filter((m) => m.id !== id) }
     })
+    notify(`已删除「${removed.itemName}」`, 'info', {
+      label: '撤销',
+      onClick: () => {
+        const latest = useWorkspaceStore
+          .getState()
+          .projects.find((p) => p.id === project.id)
+        if (!latest) return
+        if (latest.execution.materials.some((m) => m.id === removed.id)) return
+        const restored = [...latest.execution.materials]
+        restored.splice(Math.min(idx, restored.length), 0, removed)
+        void useWorkspaceStore.getState().updateProject({
+          ...latest,
+          execution: { ...latest.execution, materials: restored }
+        })
+      }
+    })
   }
 
   const updateMilestone = (id: string, patch: Partial<TimelineMilestone>): void => {
+    const nextMilestones = milestones
+      .map((m) => (m.id === id ? { ...m, ...patch } : m))
+      .sort((a, b) => b.daysBeforeEvent - a.daysBeforeEvent)
     void updateProject({
       ...project,
       execution: {
         ...project.execution,
-        milestones: milestones.map((m) => (m.id === id ? { ...m, ...patch } : m))
+        milestones: nextMilestones
       }
     })
   }
@@ -170,14 +443,35 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
         milestones: [...milestones, fresh].sort((a, b) => b.daysBeforeEvent - a.daysBeforeEvent)
       }
     })
+    triggerFlash(fresh.id)
     setDrawerTarget({ kind: 'milestone', id: fresh.id })
   }
 
   const removeMilestone = (id: string): void => {
+    const idx = milestones.findIndex((m) => m.id === id)
+    if (idx < 0) return
+    const removed = milestones[idx]
     setDrawerTarget(null)
     void updateProject({
       ...project,
       execution: { ...project.execution, milestones: milestones.filter((m) => m.id !== id) }
+    })
+    notify(`已删除「${removed.title}」`, 'info', {
+      label: '撤销',
+      onClick: () => {
+        const latest = useWorkspaceStore
+          .getState()
+          .projects.find((p) => p.id === project.id)
+        if (!latest) return
+        if (latest.execution.milestones.some((m) => m.id === removed.id)) return
+        const restored = [...latest.execution.milestones, removed].sort(
+          (a, b) => b.daysBeforeEvent - a.daysBeforeEvent
+        )
+        void useWorkspaceStore.getState().updateProject({
+          ...latest,
+          execution: { ...latest.execution, milestones: restored }
+        })
+      }
     })
   }
 
@@ -186,6 +480,79 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
     else if (executionSubView === 'materials') addMaterialItem()
     else addMilestone()
   }
+
+  const addLabel =
+    executionSubView === 'budget'
+      ? '新增分项'
+      : executionSubView === 'materials'
+        ? '新增物料'
+        : '新增节点'
+
+  // Up/Down arrow navigation between sibling items while drawer is open
+  useEffect(() => {
+    if (!drawerTarget) return
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+      if (
+        document.querySelector(
+          '[data-modal-overlay], [data-library-overlay], [data-overflow-menu], [data-model-switcher]'
+        )
+      ) {
+        return
+      }
+
+      const target = e.target as HTMLElement | null
+      if (target) {
+        const tag = target.tagName
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable ||
+          target.getAttribute('role') === 'radio' ||
+          target.getAttribute('role') === 'tab'
+        ) {
+          return
+        }
+      }
+
+      const delta = e.key === 'ArrowDown' ? 1 : -1
+      if (drawerTarget.kind === 'budget' && flatBudgetOrder.length > 1) {
+        const idx = flatBudgetOrder.findIndex((b) => b.id === drawerTarget.id)
+        if (idx >= 0) {
+          const next =
+            flatBudgetOrder[(idx + delta + flatBudgetOrder.length) % flatBudgetOrder.length]
+          e.preventDefault()
+          setDrawerTarget({ kind: 'budget', id: next.id })
+        }
+      } else if (drawerTarget.kind === 'material' && flatMaterialOrder.length > 1) {
+        const idx = flatMaterialOrder.findIndex((m) => m.id === drawerTarget.id)
+        if (idx >= 0) {
+          const next =
+            flatMaterialOrder[
+              (idx + delta + flatMaterialOrder.length) % flatMaterialOrder.length
+            ]
+          e.preventDefault()
+          setDrawerTarget({ kind: 'material', id: next.id })
+        }
+      } else if (drawerTarget.kind === 'milestone' && sortedMilestones.length > 1) {
+        const idx = sortedMilestones.findIndex((m) => m.id === drawerTarget.id)
+        if (idx >= 0) {
+          const next =
+            sortedMilestones[
+              (idx + delta + sortedMilestones.length) % sortedMilestones.length
+            ]
+          e.preventDefault()
+          setDrawerTarget({ kind: 'milestone', id: next.id })
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [drawerTarget, flatBudgetOrder, flatMaterialOrder, sortedMilestones])
 
   const activeBudget =
     drawerTarget?.kind === 'budget'
@@ -200,33 +567,50 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
       ? milestones.find((m) => m.id === drawerTarget.id) || null
       : null
 
-  const tabs: Array<{ key: ExecutionSubView; label: string; count: number }> = [
-    { key: 'budget', label: '报价估算', count: budgetItems.length },
-    { key: 'materials', label: '物料点位', count: materials.length },
-    { key: 'timeline', label: '倒排框架', count: milestones.length }
-  ]
+  const activeBudgetRange = activeBudget ? getNormalizedBudgetRange(activeBudget) : null
+  const activeBudgetSubtotalMin = activeBudgetRange?.min ?? 0
+  const activeBudgetSubtotalMax = activeBudgetRange?.max ?? 0
+  const activeBudgetMid = activeBudgetRange?.mid ?? 0
+  const activeBudgetSharePct =
+    activeBudget && simTotalMid > 0
+      ? isIncludedInLens(activeBudget, effectiveLens)
+        ? (activeBudgetMid / simTotalMid) * 100
+        : 0
+      : 0
+  const activeBudgetRangeInvalid = activeBudget
+    ? activeBudget.unitPriceMin > activeBudget.unitPriceMax
+    : false
+
+  const toggleCategory = (cat: string): void => {
+    setCollapsedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }))
+  }
+
+  const toggleZone = (zone: string): void => {
+    setCollapsedZones((prev) => ({ ...prev, [zone]: !prev[zone] }))
+  }
+
+  const handleSelectCompositionCategory = (category: string): void => {
+    setCollapsedCategories((prev) => ({ ...prev, [category]: false }))
+    const el = document.querySelector<HTMLElement>(
+      `[data-budget-category="${CSS.escape(category)}"]`
+    )
+    el?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' })
+  }
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-[#F7F7F5] dark:bg-[#111214]">
-      {/* Fixed Slim Sub-toolbar (1 Primary CTA) */}
+      {/* Fixed Slim Sub-toolbar (Single Primary CTA) */}
       <div className="h-11 shrink-0 px-5 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/80 dark:bg-[#141518] flex items-center justify-between gap-3">
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] text-[12px]">
-          {tabs.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setExecutionSubView(t.key)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                executionSubView === t.key
-                  ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              <span>{t.label}</span>
-              <span className="text-[11px] tabular-nums opacity-60">{t.count}</span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl<ExecutionSubView>
+          ariaLabel="落地执行子视图"
+          value={executionSubView}
+          onChange={setExecutionSubView}
+          options={[
+            { value: 'budget', label: '报价估算', count: budgetItems.length },
+            { value: 'materials', label: '物料点位', count: materials.length },
+            { value: 'timeline', label: '倒排框架', count: milestones.length }
+          ]}
+        />
 
         <div className="flex items-center gap-1.5 shrink-0">
           {hasData && (
@@ -234,10 +618,10 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
               <button
                 type="button"
                 onClick={handleAddActive}
-                className="h-7 px-2.5 rounded-md text-[12px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 transition-colors"
+                className="ae-press ae-btn-secondary h-7 px-2.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C1E23] text-[12px] text-zinc-700 dark:text-zinc-200 hover:text-zinc-900 dark:hover:text-zinc-50 hover:bg-zinc-50 dark:hover:bg-[#23252C] inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
-                新增
+                {addLabel}
               </button>
 
               <OverflowMenu
@@ -277,7 +661,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
               <button
                 type="button"
                 onClick={() => void exportProject('xlsx')}
-                className="h-7 px-3 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"
+                className="ae-btn-primary h-7 px-3 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 导出 Excel
@@ -290,220 +674,521 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
       {/* Local Scroll Body */}
       <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 selectable">
         {!hasData ? (
-          <div className="h-full flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-4">
-            <Layers className="w-7 h-7 text-zinc-400 opacity-50" />
-            <div className="text-[14px] font-medium text-zinc-800 dark:text-zinc-200">
-              尚未拆解初始报价与物料
-            </div>
-            <button
-              type="button"
-              disabled={isAgentRunning}
-              onClick={() =>
-                void runAgentTask({ projectId: project.id, capability: 'execution_plan' })
-              }
-              className="h-9 px-4 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[13px] font-medium inline-flex items-center gap-1.5"
-            >
-              {isAgentRunning ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
+          <div className="h-full flex flex-col items-center justify-center max-w-[560px] mx-auto space-y-8">
+            <div className="text-center space-y-3">
+              <div className="text-[14px] font-medium text-zinc-800 dark:text-zinc-200">
+                尚未拆解报价与物料
+              </div>
+              <button
+                type="button"
+                disabled={isAgentRunning}
+                onClick={() =>
+                  void runAgentTask({ projectId: project.id, capability: 'execution_plan' })
+                }
+                className="ae-btn-primary h-9 px-4 rounded-lg disabled:opacity-45 text-[13px] font-medium inline-flex items-center gap-1.5"
+              >
                 <Sparkles className="w-3.5 h-3.5" />
-              )}
-              拆解报价与物料
-            </button>
-          </div>
-        ) : (
-          <div className="max-w-[1060px] mx-auto space-y-6">
-            {/* Flat Hairline Budget Summary Strip (Zero Card Shadow, Strict tabular-nums) */}
-            <div className="pb-4 border-b border-black/[0.07] dark:border-white/[0.08] flex flex-wrap items-baseline justify-between gap-4">
-              <div className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
-                <div>
-                  <div className="text-[11px] text-zinc-400">估算总预算</div>
-                  <div className="text-[20px] font-semibold tabular-nums tracking-tight text-zinc-900 dark:text-zinc-50 mt-0.5">
-                    ¥{totalMin.toLocaleString()} – ¥{totalMax.toLocaleString()}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-zinc-400">目标预算</div>
-                  <div className="text-[14px] font-medium tabular-nums text-zinc-600 dark:text-zinc-300 mt-0.5">
-                    ¥{(project.budgetMin / 10000).toFixed(0)}万 – ¥
-                    {(project.budgetMax / 10000).toFixed(0)}万
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-zinc-400">占比状态</div>
-                  <div
-                    className={`text-[13px] font-medium tabular-nums mt-0.5 ${
-                      overBudget
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : tightBudget
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : 'text-[#225d4e] dark:text-emerald-300'
-                    }`}
-                  >
-                    {overBudget ? '超出上限' : tightBudget ? '接近上限' : '安全区间'} ({budgetUsagePct}%)
-                  </div>
-                </div>
-              </div>
-
-              {summaryNotes && (
-                <p className="text-[12px] text-zinc-500 dark:text-zinc-400 max-w-md line-clamp-2">
-                  {summaryNotes}
-                </p>
-              )}
+                <span>{isReplanning ? '正在拆解…' : '拆解报价与物料'}</span>
+              </button>
             </div>
 
-            {/* TAB 1: HAIRLINE BUDGET TABLE (Click row -> SlideOverDrawer) */}
-            {executionSubView === 'budget' && (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[740px] text-left border-collapse text-[13px]">
-                  <thead>
-                    <tr className="border-b border-black/[0.07] dark:border-white/[0.08] text-[11.5px] text-zinc-400">
-                      <th className="py-2 pr-4 font-medium">费用分项</th>
-                      <th className="py-2 px-3 font-medium w-[70px] text-right">数量</th>
-                      <th className="py-2 px-3 font-medium w-[170px] text-right">小计区间</th>
-                      <th className="py-2 pl-3 font-medium w-[80px] text-right">优先级</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
-                    {budgetItems.map((item) => (
-                      <tr
-                        key={item.id}
-                        onClick={() => setDrawerTarget({ kind: 'budget', id: item.id })}
-                        className="group cursor-pointer hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition-colors"
-                      >
-                        <td className="py-3 pr-4">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-medium text-zinc-900 dark:text-zinc-100 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate">
-                              {item.name}
-                            </span>
-                            <span className="text-[11.5px] text-zinc-400 shrink-0">
-                              {item.category}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-300">
-                          {item.quantity} {item.unit}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
-                          ¥{(item.quantity * item.unitPriceMin).toLocaleString()} – ¥
-                          {(item.quantity * item.unitPriceMax).toLocaleString()}
-                        </td>
-                        <td className="py-3 pl-3 text-right text-[12px]">
-                          <span
-                            className={
-                              item.priority === 'must'
-                                ? 'text-[#225d4e] dark:text-emerald-300 font-medium'
-                                : item.priority === 'recommended'
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-zinc-400'
-                            }
-                          >
-                            {item.priority === 'must'
-                              ? '必选'
-                              : item.priority === 'recommended'
-                                ? '推荐'
-                                : '备选'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {/* Quiet static artifact silhouette (6% opacity, zero shimmer) */}
+            <div
+              aria-hidden="true"
+              className="w-full space-y-4 opacity-[0.06] pointer-events-none select-none"
+            >
+              <div className="space-y-2">
+                <div className="h-4 w-36 rounded-[2px] bg-zinc-900 dark:bg-zinc-100" />
+                <div className="h-[6px] w-full rounded-[2px] bg-zinc-900 dark:bg-zinc-100" />
+                <div className="flex justify-between">
+                  <div className="h-2.5 w-8 rounded-[2px] bg-zinc-900 dark:bg-zinc-100" />
+                  <div className="h-2.5 w-10 rounded-[2px] bg-zinc-900 dark:bg-zinc-100" />
+                  <div className="h-2.5 w-10 rounded-[2px] bg-zinc-900 dark:bg-zinc-100" />
+                </div>
               </div>
-            )}
-
-            {/* TAB 2: HAIRLINE MATERIALS TABLE */}
-            {executionSubView === 'materials' && (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[740px] text-left border-collapse text-[13px]">
-                  <thead>
-                    <tr className="border-b border-black/[0.07] dark:border-white/[0.08] text-[11.5px] text-zinc-400">
-                      <th className="py-2 pr-4 font-medium">物料与分区</th>
-                      <th className="py-2 px-3 font-medium w-[150px]">尺寸</th>
-                      <th className="py-2 px-3 font-medium w-[80px] text-right">数量</th>
-                      <th className="py-2 px-3 font-medium w-[80px] text-right">工期</th>
-                      <th className="py-2 pl-3 font-medium w-[80px] text-right">复用</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
-                    {materials.map((m) => (
-                      <tr
-                        key={m.id}
-                        onClick={() => setDrawerTarget({ kind: 'material', id: m.id })}
-                        className="group cursor-pointer hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition-colors"
-                      >
-                        <td className="py-3 pr-4">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-medium text-zinc-900 dark:text-zinc-100 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate">
-                              {m.itemName}
-                            </span>
-                            <span className="text-[11.5px] text-zinc-400 shrink-0">
-                              {m.zoneName}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-[12.5px] text-zinc-500 dark:text-zinc-400 truncate">
-                          {m.dimensions}
-                        </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
-                          {m.quantity} {m.unit}
-                        </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
-                          {m.leadTimeDays} 天
-                        </td>
-                        <td className="py-3 pl-3 text-right text-[12px]">
-                          <span
-                            className={
-                              m.reusable
-                                ? 'text-[#225d4e] dark:text-emerald-300'
-                                : 'text-zinc-400'
-                            }
-                          >
-                            {m.reusable ? '可复用' : '单次'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* TAB 3: HAIRLINE TIMELINE RAIL */}
-            {executionSubView === 'timeline' && (
-              <div className="max-w-[820px] border-t border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.07]">
-                {milestones.map((ms) => (
-                  <div
-                    key={ms.id}
-                    onClick={() => setDrawerTarget({ kind: 'milestone', id: ms.id })}
-                    className="group py-3.5 px-1 flex items-center justify-between gap-4 cursor-pointer hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition-colors"
-                  >
-                    <div className="min-w-0 flex items-center gap-3">
-                      <span className="w-12 font-mono text-[12px] font-semibold tabular-nums text-[#225d4e] dark:text-emerald-300 shrink-0">
-                        D-{ms.daysBeforeEvent}
-                      </span>
-                      <span className="text-[12px] font-mono tabular-nums text-zinc-400 w-24 shrink-0">
-                        {formatCalendarDate(project.targetDate, ms.daysBeforeEvent)}
-                      </span>
-                      <span className="text-[13.5px] font-medium text-zinc-900 dark:text-zinc-100 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate">
-                        {ms.title}
-                      </span>
-                      {ms.riskWarning && (
-                        <AlertTriangle
-                          className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                          aria-label={ms.riskWarning}
-                        />
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-4 shrink-0 text-[12px] text-zinc-400">
-                      <span className="hidden sm:inline">{ms.phase}</span>
-                      <span className="w-20 text-right">{ms.ownerRole}</span>
-                    </div>
+              <div className="border-t border-zinc-900 dark:border-zinc-100 divide-y divide-zinc-900 dark:divide-zinc-100">
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="py-3 flex items-center justify-between gap-6">
+                    <div
+                      className="h-3 rounded-[2px] bg-zinc-900 dark:bg-zinc-100"
+                      style={{ width: `${46 - idx * 7}%` }}
+                    />
+                    <div className="h-3 w-24 rounded-[2px] bg-zinc-900 dark:bg-zinc-100" />
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-[960px] mx-auto space-y-5">
+            {/* Precision Drafting Budget Ruler (Compact summary readout on timeline sub-view) */}
+            {executionSubView === 'timeline' ? (
+              (() => {
+                const safeMax = Math.max(0, simTotalMin, simTotalMax)
+                const hasBudget = project.budgetMax > 0
+                const safeBudgetMax = hasBudget ? project.budgetMax : 0
+                const safeBudgetMin = hasBudget
+                  ? Math.max(0, Math.min(project.budgetMin, project.budgetMax))
+                  : 0
+                const diff = hasBudget ? safeBudgetMax - safeMax : 0
+                const statusLabel = !hasBudget
+                  ? '未设目标上限'
+                  : diff < 0
+                    ? `超支 ${formatWanShort(-diff)}`
+                    : diff <= safeBudgetMax * 0.08
+                      ? `贴线 · 余量 ${formatWanShort(diff)}`
+                      : `余量 ${formatWanShort(diff)}`
+                const statusTone = !hasBudget
+                  ? 'text-zinc-500 dark:text-zinc-400'
+                  : diff < 0
+                    ? 'text-rose-600 dark:text-rose-400 font-medium'
+                    : diff <= safeBudgetMax * 0.08
+                      ? 'text-amber-600 dark:text-amber-400 font-medium'
+                      : 'text-[#225d4e] dark:text-[#5cb89e] font-medium'
+
+                return (
+                  <div className="pb-3 border-b border-black/[0.07] dark:border-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => setExecutionSubView('budget')}
+                      title="切回报价估算查看完整标尺"
+                      className="ae-press group inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] tabular-nums text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+                    >
+                      <span>
+                        估算预算{' '}
+                        <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                          {formatRangeCompact(simTotalMin, simTotalMax)}
+                        </span>
+                      </span>
+                      {hasBudget && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>目标 {formatRangeCompact(safeBudgetMin, safeBudgetMax)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className={statusTone}>{statusLabel}</span>
+                        </>
+                      )}
+                      {simLens !== 'all' && (
+                        <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          · 模拟视图
+                        </span>
+                      )}
+                      <ChevronRight className="w-3.5 h-3.5 opacity-45 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                    </button>
+                  </div>
+                )
+              })()
+            ) : (
+              <div className="pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-4">
+                <BudgetRuler
+                  totalMin={simTotalMin}
+                  totalMax={simTotalMax}
+                  budgetMin={project.budgetMin}
+                  budgetMax={project.budgetMax}
+                  baselineMin={simLens !== 'all' ? allTotalMin : undefined}
+                  baselineMax={simLens !== 'all' ? allTotalMax : undefined}
+                  isSimulating={simLens !== 'all'}
+                  summaryNotes={summaryNotes}
+                  isReplanning={isReplanning}
+                />
+
+                {executionSubView === 'budget' && (
+                  <CostCompositionBar
+                    slices={compositionSlices}
+                    hoveredCategory={hoveredCategory}
+                    onHoverCategory={setHoveredCategory}
+                    onSelectCategory={handleSelectCompositionCategory}
+                  />
+                )}
+              </div>
             )}
+
+            {/* Active Tab Content */}
+            <div
+              className={`transition-opacity duration-200 ${
+                isReplanning ? 'opacity-60 pointer-events-none' : 'opacity-100'
+              }`}
+            >
+              {/* TAB 1: GROUPED BUDGET LEDGER */}
+              {executionSubView === 'budget' && (
+                <div className="space-y-3">
+                  {/* Simulation Lens Control (Pure View State) */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                      按科目汇总 · 点击行编辑明细
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <SegmentedControl<SimulationLens>
+                        size="xs"
+                        semantics="radio"
+                        ariaLabel="压降模拟镜头"
+                        value={simLens}
+                        onChange={setSimLens}
+                        options={[
+                          { value: 'all', label: '全部' },
+                          { value: 'no-optional', label: '去掉备选' },
+                          { value: 'must-only', label: '仅必选' }
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Column Headers */}
+                  <div className="min-w-[660px] grid grid-cols-[minmax(0,1fr)_84px_190px_48px] items-center px-2 py-2 border-b border-black/[0.07] dark:border-white/[0.08] text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                    <span>费用分项</span>
+                    <span className="text-right">数量</span>
+                    <span className="text-right">小计区间</span>
+                    <span className="text-right">等级</span>
+                  </div>
+
+                  {/* Category Groups */}
+                  <div className="min-w-[660px] divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+                    {categoryGroups.map((group) => {
+                      const isCollapsed = Boolean(collapsedCategories[group.category])
+                      const groupPct =
+                        simTotalMid > 0 && group.simMid > 0
+                          ? (group.simMid / simTotalMid) * 100
+                          : 0
+                      const isCatHighlighted = hoveredCategory === group.category
+                      const isCatDimmed = Boolean(hoveredCategory && !isCatHighlighted)
+
+                      return (
+                        <div
+                          key={group.category}
+                          data-budget-category={group.category}
+                          className={`transition-opacity duration-150 ${
+                            isCatDimmed ? 'opacity-45' : 'opacity-100'
+                          }`}
+                        >
+                          {/* Collapsible Category Header */}
+                          <button
+                            type="button"
+                            onClick={() => toggleCategory(group.category)}
+                            onMouseEnter={() => setHoveredCategory(group.category)}
+                            onMouseLeave={() => setHoveredCategory(null)}
+                            onFocus={() => setHoveredCategory(group.category)}
+                            onBlur={() => setHoveredCategory(null)}
+                            aria-expanded={!isCollapsed}
+                            className={`w-full px-2 py-2 flex items-center justify-between gap-4 text-left transition-colors ${
+                              isCatHighlighted
+                                ? 'bg-[#225d4e]/[0.05] dark:bg-emerald-400/[0.07]'
+                                : 'bg-black/[0.018] dark:bg-white/[0.02] hover:bg-black/[0.035] dark:hover:bg-white/[0.04]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-700 dark:text-zinc-200 min-w-0">
+                              <ChevronRight
+                                className={`w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform duration-200 shrink-0 ${
+                                  isCollapsed ? 'rotate-0' : 'rotate-90'
+                                }`}
+                              />
+                              <span className="truncate">{group.category}</span>
+                              <span className="text-[11px] font-normal tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                                {group.items.length} 项
+                              </span>
+                            </span>
+
+                            <span className="inline-flex items-center gap-3 text-[11.5px] tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                              <span>
+                                {group.simCount === 0
+                                  ? '已排除'
+                                  : `${formatWanShort(group.simMin)}–${formatWanShort(group.simMax)}`}
+                              </span>
+                              <span className="w-10 text-right font-medium text-zinc-600 dark:text-zinc-300">
+                                {group.simCount === 0 ? '0%' : `${groupPct.toFixed(0)}%`}
+                              </span>
+                            </span>
+                          </button>
+
+                          {/* Collapsible Rows */}
+                          <div className="ae-collapse" data-open={!isCollapsed}>
+                            <div>
+                              <div className="divide-y divide-black/[0.055] dark:divide-white/[0.06]">
+                                {group.items.map((item) => {
+                                  const included = isIncludedInLens(item, effectiveLens)
+                                  const {
+                                    min: itemMin,
+                                    max: itemMax,
+                                    mid: itemMid
+                                  } = getNormalizedBudgetRange(item)
+                                  const inkRatio =
+                                    included && simTotalMid > 0
+                                      ? Math.min(100, Math.max(0, (itemMid / simTotalMid) * 100))
+                                      : 0
+                                  const pMeta = PRIORITY_META[item.priority]
+                                  const isOptional = item.priority === 'optional'
+                                  const isSelected =
+                                    drawerTarget?.kind === 'budget' && drawerTarget.id === item.id
+                                  const isFlashed = flashedId === item.id
+
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={() =>
+                                        setDrawerTarget({ kind: 'budget', id: item.id })
+                                      }
+                                      onMouseEnter={() => setHoveredCategory(group.category)}
+                                      onMouseLeave={() => setHoveredCategory(null)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault()
+                                          setDrawerTarget({ kind: 'budget', id: item.id })
+                                        }
+                                      }}
+                                      className={`ae-row group grid grid-cols-[minmax(0,1fr)_84px_190px_48px] items-center px-2 py-2.5 text-[13px] cursor-pointer transition-opacity duration-200 ${
+                                        isFlashed ? 'ae-row-flash' : ''
+                                      } ${
+                                        isSelected
+                                          ? 'bg-[#225d4e]/[0.06] dark:bg-emerald-400/[0.08]'
+                                          : 'hover:bg-black/[0.024] dark:hover:bg-white/[0.03]'
+                                      } ${included ? 'opacity-100' : 'opacity-40'} ${
+                                        isOptional ? 'text-zinc-500 dark:text-zinc-400' : ''
+                                      }`}
+                                    >
+                                      <div className="min-w-0 pr-4 pl-5">
+                                        <span
+                                          className={`block truncate transition-colors ${
+                                            isOptional
+                                              ? 'text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-800 dark:group-hover:text-zinc-200'
+                                              : 'font-medium text-zinc-900 dark:text-zinc-100 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300'
+                                          } ${!included ? 'line-through decoration-zinc-400/70' : ''}`}
+                                        >
+                                          {item.name}
+                                        </span>
+                                      </div>
+
+                                      <div className="text-right tabular-nums text-[12.5px] text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+                                        {item.quantity} {item.unit}
+                                      </div>
+
+                                      <div className="text-right pl-3 flex flex-col items-end gap-1">
+                                        <span
+                                          className={`font-mono text-[12.5px] tabular-nums whitespace-nowrap ${
+                                            isOptional
+                                              ? 'text-zinc-500 dark:text-zinc-400'
+                                              : 'text-zinc-900 dark:text-zinc-100'
+                                          } ${!included ? 'line-through decoration-zinc-400/70' : ''}`}
+                                        >
+                                          ¥{itemMin.toLocaleString('zh-CN')} – ¥
+                                          {itemMax.toLocaleString('zh-CN')}
+                                        </span>
+                                        {/* Tufte data-ink hairline proportional bar */}
+                                        <span
+                                          aria-hidden="true"
+                                          className="flex justify-end h-[2px] w-full max-w-[140px] bg-black/[0.04] dark:bg-white/[0.05] rounded-full overflow-hidden"
+                                        >
+                                          <span
+                                            style={{
+                                              width: `${inkRatio}%`,
+                                              transition: 'width 240ms var(--ease-move)'
+                                            }}
+                                            className="block h-full bg-[#225d4e]/35 dark:bg-emerald-400/35"
+                                          />
+                                        </span>
+                                      </div>
+
+                                      <div className="text-right">
+                                        <span
+                                          title={pMeta.label}
+                                          aria-label={pMeta.label}
+                                          className={`text-[13px] leading-none select-none ${pMeta.glyphClass}`}
+                                        >
+                                          {pMeta.glyph}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: ZONE-GROUPED MATERIALS LIST */}
+              {executionSubView === 'materials' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3 text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                    <span>按展区分组 · 工期条按本组最长工期归一化</span>
+                    {daysUntilEvent !== null && (
+                      <span className="tabular-nums">
+                        {daysUntilEvent >= 0
+                          ? `距开展 D-${daysUntilEvent}`
+                          : `已过开展日 ${Math.abs(daysUntilEvent)} 天`}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Column Headers */}
+                  <div className="min-w-[660px] grid grid-cols-[minmax(0,1fr)_140px_76px_132px_48px] items-center px-2 py-2 border-b border-black/[0.07] dark:border-white/[0.08] text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                    <span>物料名称</span>
+                    <span>尺寸</span>
+                    <span className="text-right">数量</span>
+                    <span className="text-right pr-2">工期</span>
+                    <span className="text-right">复用</span>
+                  </div>
+
+                  <div className="min-w-[660px] divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+                    {zoneGroups.map((group) => {
+                      const isCollapsed = Boolean(collapsedZones[group.zoneName])
+                      const maxLead = Math.max(1, group.maxLeadTime)
+
+                      return (
+                        <div key={group.zoneName}>
+                          <button
+                            type="button"
+                            onClick={() => toggleZone(group.zoneName)}
+                            aria-expanded={!isCollapsed}
+                            className="w-full px-2 py-2 flex items-center justify-between gap-4 text-left bg-black/[0.018] dark:bg-white/[0.02] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-700 dark:text-zinc-200 min-w-0">
+                              <ChevronRight
+                                className={`w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform duration-200 shrink-0 ${
+                                  isCollapsed ? 'rotate-0' : 'rotate-90'
+                                }`}
+                              />
+                              <span className="truncate">{group.zoneName}</span>
+                              <span className="text-[11px] font-normal tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                                {group.items.length} 件 · 最长工期 {group.maxLeadTime} 天
+                              </span>
+                            </span>
+                          </button>
+
+                          <div className="ae-collapse" data-open={!isCollapsed}>
+                            <div>
+                              <div className="divide-y divide-black/[0.055] dark:divide-white/[0.06]">
+                                {group.items.map((m) => {
+                                  const leadRatio = Math.min(
+                                    100,
+                                    Math.max(8, (m.leadTimeDays / maxLead) * 100)
+                                  )
+                                  const isLate =
+                                    daysUntilEvent !== null && m.leadTimeDays > daysUntilEvent
+                                  const isSelected =
+                                    drawerTarget?.kind === 'material' && drawerTarget.id === m.id
+                                  const isFlashed = flashedId === m.id
+
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={() =>
+                                        setDrawerTarget({ kind: 'material', id: m.id })
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault()
+                                          setDrawerTarget({ kind: 'material', id: m.id })
+                                        }
+                                      }}
+                                      className={`ae-row group grid grid-cols-[minmax(0,1fr)_140px_76px_132px_48px] items-center px-2 py-2.5 text-[13px] cursor-pointer ${
+                                        isFlashed ? 'ae-row-flash' : ''
+                                      } ${
+                                        isSelected
+                                          ? 'bg-[#225d4e]/[0.06] dark:bg-emerald-400/[0.08]'
+                                          : 'hover:bg-black/[0.024] dark:hover:bg-white/[0.03]'
+                                      }`}
+                                    >
+                                      <div className="min-w-0 pr-4 pl-5 flex flex-col justify-center">
+                                        <span className="font-medium text-zinc-900 dark:text-zinc-100 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate transition-colors">
+                                          {m.itemName}
+                                        </span>
+                                        {daysUntilEvent !== null &&
+                                          (isLate ? (
+                                            <span className="text-[11px] text-rose-600 dark:text-rose-400 tabular-nums leading-tight mt-0.5">
+                                              按常规工期已来不及
+                                            </span>
+                                          ) : (
+                                            <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums leading-tight mt-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
+                                              需在 D-{m.leadTimeDays} 前下单
+                                            </span>
+                                          ))}
+                                      </div>
+
+                                      <div className="font-mono text-[12px] text-zinc-500 dark:text-zinc-400 truncate pr-2">
+                                        {m.dimensions}
+                                      </div>
+
+                                      <div className="text-right tabular-nums text-[12.5px] text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+                                        {m.quantity} {m.unit}
+                                      </div>
+
+                                      <div className="pr-2 flex flex-col items-end gap-1">
+                                        <span
+                                          className={`text-[12.5px] tabular-nums whitespace-nowrap ${
+                                            isLate
+                                              ? 'text-rose-600 dark:text-rose-400 font-medium'
+                                              : 'text-zinc-700 dark:text-zinc-200'
+                                          }`}
+                                        >
+                                          {m.leadTimeDays} 天
+                                        </span>
+                                        <span
+                                          aria-hidden="true"
+                                          className="flex justify-end h-[2px] w-20 bg-black/[0.06] dark:bg-white/[0.08] rounded-full overflow-hidden"
+                                        >
+                                          <span
+                                            style={{
+                                              width: `${leadRatio}%`,
+                                              transition: 'width 240ms var(--ease-move)'
+                                            }}
+                                            className={`block h-full ${
+                                              isLate
+                                                ? 'bg-rose-500/80 dark:bg-rose-400/80'
+                                                : 'bg-[#225d4e]/55 dark:bg-emerald-400/55'
+                                            }`}
+                                          />
+                                        </span>
+                                      </div>
+
+                                      <div className="flex justify-end">
+                                        {m.reusable ? (
+                                          <span
+                                            title="可多城复用"
+                                            aria-label="可多城复用"
+                                            className="inline-flex text-[#225d4e] dark:text-emerald-400"
+                                          >
+                                            <Repeat className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                          </span>
+                                        ) : (
+                                          <span
+                                            aria-label="单次使用"
+                                            className="text-[11px] text-zinc-400 dark:text-zinc-600 select-none"
+                                          >
+                                            —
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: ARCHITECTURAL VERTICAL TIMELINE RAIL */}
+              {executionSubView === 'timeline' && (
+                <TimelineRail
+                  milestones={milestones}
+                  targetDate={project.targetDate}
+                  activeId={drawerTarget?.kind === 'milestone' ? drawerTarget.id : null}
+                  flashedId={flashedId}
+                  onSelectMilestone={(id) => setDrawerTarget({ kind: 'milestone', id })}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -536,7 +1221,8 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
               else if (activeMilestone) removeMilestone(activeMilestone.id)
             }}
             aria-label="删除此条"
-            className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10"
+            title="删除（支持 Toast 撤销）"
+            className="ae-press w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -544,18 +1230,32 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
       >
         {activeBudget && (
           <div className="space-y-4 text-[12.5px]">
+            {/* Sticky live subtotal strip */}
+            <div className="-mx-5 -mt-5 mb-2 px-5 py-2.5 border-b border-black/[0.07] dark:border-white/[0.08] bg-zinc-50/90 dark:bg-[#141518] flex items-center justify-between gap-2 text-[12px] tabular-nums sticky top-0 z-10 backdrop-blur-sm">
+              <span className="font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                小计 ¥{activeBudgetSubtotalMin.toLocaleString('zh-CN')}–¥
+                {activeBudgetSubtotalMax.toLocaleString('zh-CN')}
+              </span>
+              <span className="text-zinc-500 dark:text-zinc-400">
+                {isIncludedInLens(activeBudget, effectiveLens)
+                  ? `占总价 ${activeBudgetSharePct.toFixed(1)}%`
+                  : '当前模拟已排除'}
+              </span>
+            </div>
+
             <Field label="科目分类">
               <input
                 value={activeBudget.category}
                 onChange={(e) => updateBudgetItem(activeBudget.id, { category: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <Field label="费用名称">
               <input
+                data-autofocus
                 value={activeBudget.name}
                 onChange={(e) => updateBudgetItem(activeBudget.id, { name: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <Field label="规格与含项说明">
@@ -563,7 +1263,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                 rows={3}
                 value={activeBudget.spec}
                 onChange={(e) => updateBudgetItem(activeBudget.id, { spec: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
@@ -575,60 +1275,98 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                   onChange={(e) =>
                     updateBudgetItem(activeBudget.id, { quantity: Number(e.target.value) || 1 })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400 tabular-nums"
                 />
               </Field>
               <Field label="单位">
                 <input
                   value={activeBudget.unit}
                   onChange={(e) => updateBudgetItem(activeBudget.id, { unit: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
                 />
               </Field>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="单价下限 (¥)">
+
+            {/* Combined single-row price range input */}
+            <div className="space-y-1">
+              <span className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                单价区间 (¥)
+              </span>
+              <div className="flex items-center gap-2">
                 <input
                   type="number"
+                  min={0}
                   step={1000}
+                  aria-label="单价下限"
                   value={activeBudget.unitPriceMin}
                   onChange={(e) =>
                     updateBudgetItem(activeBudget.id, {
-                      unitPriceMin: Number(e.target.value) || 0
+                      unitPriceMin: Math.max(0, Number(e.target.value) || 0)
                     })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums"
+                  className={`flex-1 min-w-0 px-3 py-1.5 rounded-lg border bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums ${
+                    activeBudgetRangeInvalid
+                      ? 'border-rose-500/70 dark:border-rose-400/70'
+                      : 'border-black/[0.1] dark:border-white/[0.12] focus:border-[#225d4e] dark:focus:border-emerald-400'
+                  }`}
                 />
-              </Field>
-              <Field label="单价上限 (¥)">
+                <span className="text-zinc-500 dark:text-zinc-400 shrink-0">–</span>
                 <input
                   type="number"
+                  min={0}
                   step={1000}
+                  aria-label="单价上限"
                   value={activeBudget.unitPriceMax}
                   onChange={(e) =>
                     updateBudgetItem(activeBudget.id, {
-                      unitPriceMax: Number(e.target.value) || 0
+                      unitPriceMax: Math.max(0, Number(e.target.value) || 0)
                     })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums"
+                  className={`flex-1 min-w-0 px-3 py-1.5 rounded-lg border bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums ${
+                    activeBudgetRangeInvalid
+                      ? 'border-rose-500/70 dark:border-rose-400/70'
+                      : 'border-black/[0.1] dark:border-white/[0.12] focus:border-[#225d4e] dark:focus:border-emerald-400'
+                  }`}
                 />
-              </Field>
+              </div>
+              {activeBudgetRangeInvalid && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                  单价下限高于上限，请核对
+                </p>
+              )}
             </div>
-            <Field label="优先级">
-              <select
+
+            <div className="space-y-1.5">
+              <span className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                优先级
+              </span>
+              <SegmentedControl<BudgetItem['priority']>
+                fullWidth
+                semantics="radio"
+                ariaLabel="预算分项优先级"
                 value={activeBudget.priority}
-                onChange={(e) =>
-                  updateBudgetItem(activeBudget.id, {
-                    priority: e.target.value as BudgetItem['priority']
-                  })
-                }
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
-              >
-                <option value="must">必选</option>
-                <option value="recommended">推荐</option>
-                <option value="optional">备选</option>
-              </select>
+                onChange={(val) => updateBudgetItem(activeBudget.id, { priority: val })}
+                options={[
+                  { value: 'must', label: '必选' },
+                  { value: 'recommended', label: '推荐' },
+                  { value: 'optional', label: '备选' }
+                ]}
+              />
+            </div>
+
+            <Field label="备注">
+              <textarea
+                rows={2}
+                value={activeBudget.notes}
+                onChange={(e) => updateBudgetItem(activeBudget.id, { notes: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
+              />
             </Field>
+
+            <div className="pt-2 text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
+              <span>↑ ↓ 切换相邻分项</span>
+              <span>Esc 关闭</span>
+            </div>
           </div>
         )}
 
@@ -641,7 +1379,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                   onChange={(e) =>
                     updateMaterialItem(activeMaterial.id, { zoneName: e.target.value })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
                 />
               </Field>
               <Field label="参考尺寸">
@@ -650,17 +1388,18 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                   onChange={(e) =>
                     updateMaterialItem(activeMaterial.id, { dimensions: e.target.value })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none font-mono focus:border-[#225d4e] dark:focus:border-emerald-400"
                 />
               </Field>
             </div>
             <Field label="物料名称">
               <input
+                data-autofocus
                 value={activeMaterial.itemName}
                 onChange={(e) =>
                   updateMaterialItem(activeMaterial.id, { itemName: e.target.value })
                 }
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <Field label="材质与工艺说明">
@@ -670,7 +1409,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                 onChange={(e) =>
                   updateMaterialItem(activeMaterial.id, { craftSpec: e.target.value })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <div className="grid grid-cols-3 gap-3">
@@ -682,14 +1421,14 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                   onChange={(e) =>
                     updateMaterialItem(activeMaterial.id, { quantity: Number(e.target.value) || 1 })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400 tabular-nums"
                 />
               </Field>
               <Field label="单位">
                 <input
                   value={activeMaterial.unit}
                   onChange={(e) => updateMaterialItem(activeMaterial.id, { unit: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
                 />
               </Field>
               <Field label="工期 (天)">
@@ -702,29 +1441,32 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                       leadTimeDays: Number(e.target.value) || 1
                     })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400 tabular-nums"
                 />
               </Field>
             </div>
-            <label className="flex items-center justify-between py-2 border-y border-black/[0.06] dark:border-white/[0.07] cursor-pointer">
-              <span>支持多城巡展复用</span>
-              <input
-                type="checkbox"
+            <div className="flex items-center justify-between py-2.5 border-y border-black/[0.06] dark:border-white/[0.07]">
+              <span className="text-zinc-800 dark:text-zinc-200">支持多城巡展复用</span>
+              <Switch
                 checked={activeMaterial.reusable}
-                onChange={(e) =>
-                  updateMaterialItem(activeMaterial.id, { reusable: e.target.checked })
+                onChange={(checked) =>
+                  updateMaterialItem(activeMaterial.id, { reusable: checked })
                 }
-                className="accent-[#225d4e]"
+                ariaLabel="支持多城巡展复用"
               />
-            </label>
+            </div>
             <Field label="执行备注">
               <textarea
                 rows={2}
                 value={activeMaterial.notes}
                 onChange={(e) => updateMaterialItem(activeMaterial.id, { notes: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
+            <div className="pt-2 text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
+              <span>↑ ↓ 切换相邻物料</span>
+              <span>Esc 关闭</span>
+            </div>
           </div>
         )}
 
@@ -741,7 +1483,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                       daysBeforeEvent: Math.max(0, Number(e.target.value) || 0)
                     })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400 tabular-nums"
                 />
               </Field>
               <Field label="负责角色">
@@ -750,7 +1492,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                   onChange={(e) =>
                     updateMilestone(activeMilestone.id, { ownerRole: e.target.value })
                   }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
                 />
               </Field>
             </div>
@@ -758,14 +1500,15 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
               <input
                 value={activeMilestone.phase}
                 onChange={(e) => updateMilestone(activeMilestone.id, { phase: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <Field label="节点名称">
               <input
+                data-autofocus
                 value={activeMilestone.title}
                 onChange={(e) => updateMilestone(activeMilestone.id, { title: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <Field label="关键交付物">
@@ -775,7 +1518,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                 onChange={(e) =>
                   updateMilestone(activeMilestone.id, { deliverable: e.target.value })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
             <Field label="风险预警">
@@ -785,9 +1528,13 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({ project }) => {
                 onChange={(e) =>
                   updateMilestone(activeMilestone.id, { riskWarning: e.target.value })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e] dark:focus:border-emerald-400"
               />
             </Field>
+            <div className="pt-2 text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
+              <span>↑ ↓ 切换相邻节点 · 改天数自动重排</span>
+              <span>Esc 关闭</span>
+            </div>
           </div>
         )}
       </SlideOverDrawer>

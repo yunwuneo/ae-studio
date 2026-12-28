@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   BookmarkPlus,
@@ -21,15 +21,18 @@ import type {
   LibraryItem,
   LibraryItemKind
 } from '@shared/types'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import type { CaptureTab } from '../library/AddAssetModal'
 import { openAssetFile, openAssetSource } from '../library/assetActions'
 import { AssetCover, KindBadge } from '../library/AssetMedia'
+import { AnchoredPopover } from '../library/RelationPillPicker'
 import {
   CLIENT_BTN_GHOST,
   CLIENT_BTN_SECONDARY,
   CLIENT_DIVIDER,
   CLIENT_INPUT,
+  CLIENT_INPUT_QUIET,
   REF_LINK_CATEGORY_LABELS
 } from './clientConstants'
 
@@ -64,10 +67,11 @@ export const ClientReferencesTab: React.FC<Props> = ({
   const [compPos, setCompPos] = useState('')
   const [compNote, setCompNote] = useState('')
 
-  // Asset Library filter & existing asset picker
+  // Asset Library filter & anchored popover picker
   const [assetKind, setAssetKind] = useState<LibraryItemKind | 'all'>('all')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null)
 
   const filteredAssets = useMemo(
     () => clientAssets.filter((item) => assetKind === 'all' || item.kind === assetKind),
@@ -135,37 +139,26 @@ export const ClientReferencesTab: React.FC<Props> = ({
 
   return (
     <div className="max-w-[1120px] mx-auto px-6 py-7 space-y-9">
-      {/* ==================== SECTION 1: LINKED REFERENCE ASSETS (FILES / VI / IMAGES / WEB CLIPS) ==================== */}
+      {/* ==================== SECTION 1: LINKED REFERENCE ASSETS ==================== */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
               品牌参考文档与视觉资产 ({clientAssets.length})
             </h3>
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] text-[11.5px]">
-              {(
-                [
-                  ['all', '全部'],
-                  ['document', '文档'],
-                  ['image', '图片'],
-                  ['web_link', '网页'],
-                  ['note', '笔记']
-                ] as const
-              ).map(([kind, label]) => (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => setAssetKind(kind)}
-                  className={`px-2 py-0.5 rounded-md transition-colors ${
-                    assetKind === kind
-                      ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<LibraryItemKind | 'all'>
+              size="xs"
+              ariaLabel="按资产形态筛选"
+              value={assetKind}
+              onChange={setAssetKind}
+              options={[
+                { value: 'all', label: '全部' },
+                { value: 'document', label: '文档' },
+                { value: 'image', label: '图片' },
+                { value: 'web_link', label: '网页' },
+                { value: 'note', label: '笔记' }
+              ]}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -202,7 +195,9 @@ export const ClientReferencesTab: React.FC<Props> = ({
               记一条笔记
             </button>
             <button
+              ref={pickerTriggerRef}
               type="button"
+              aria-expanded={pickerOpen}
               onClick={() => setPickerOpen((v) => !v)}
               className={CLIENT_BTN_GHOST}
             >
@@ -222,34 +217,33 @@ export const ClientReferencesTab: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Inline Picker for Existing Unlinked Library Assets */}
+        {/* Anchored Popover Picker for Existing Unlinked Library Assets */}
         {pickerOpen && (
-          <div className={`rounded-xl border ${CLIENT_DIVIDER} bg-white dark:bg-[#17181B] p-3.5 space-y-2.5`}>
-            <div className="flex items-center justify-between gap-2">
-              <input
-                value={pickerQuery}
-                onChange={(e) => setPickerQuery(e.target.value)}
-                placeholder="从现有个人资产库搜索并关联到此客户…"
-                className={`${CLIENT_INPUT} flex-1 h-8 py-0`}
-              />
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                className={CLIENT_BTN_GHOST}
-              >
-                收起
-              </button>
-            </div>
+          <AnchoredPopover
+            trigger={pickerTriggerRef}
+            width={340}
+            className="p-2.5 space-y-2"
+            onClose={() => setPickerOpen(false)}
+          >
+            <input
+              data-autofocus
+              value={pickerQuery}
+              onChange={(e) => setPickerQuery(e.target.value)}
+              placeholder="搜索个人资产库并关联到此客户…"
+              className={`${CLIENT_INPUT} w-full h-8 py-0 text-[12px]`}
+            />
             {unlinkedLibraryItems.length === 0 ? (
-              <p className="text-[12px] text-zinc-400 py-2">暂无可关联的其他资产</p>
+              <p className="text-[12px] text-zinc-500 dark:text-zinc-400 py-3 text-center">
+                暂无可关联的其他资产
+              </p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto">
-                {unlinkedLibraryItems.slice(0, 18).map((item) => (
+              <div className="space-y-1 max-h-60 overflow-y-auto">
+                {unlinkedLibraryItems.slice(0, 24).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => void handleLinkExistingAsset(item)}
-                    className={`flex items-center gap-2.5 p-2 rounded-lg border ${CLIENT_DIVIDER} text-left hover:border-[#225d4e]/50 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors`}
+                    className="ae-press w-full flex items-center gap-2.5 p-1.5 rounded-lg text-left hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors"
                   >
                     <span className="w-8 h-8 rounded overflow-hidden shrink-0">
                       <AssetCover item={item} compact />
@@ -258,7 +252,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                       <span className="block text-[12px] font-medium text-zinc-800 dark:text-zinc-200 truncate">
                         {item.title}
                       </span>
-                      <span className="block text-[10.5px] text-zinc-400 truncate">
+                      <span className="block text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
                         {item.brandName || item.sourceName || item.kind}
                       </span>
                     </span>
@@ -267,27 +261,29 @@ export const ClientReferencesTab: React.FC<Props> = ({
                 ))}
               </div>
             )}
-          </div>
+          </AnchoredPopover>
         )}
 
-        {/* Linked Assets Visual Grid */}
+        {/* Linked Assets Visual Grid (Optical 700ms zoom) */}
         {filteredAssets.length === 0 ? (
-          <div className={`py-10 text-center border-y ${CLIENT_DIVIDER} text-[12.5px] text-zinc-400`}>
-            {clientAssets.length === 0
-              ? '暂无关联资产。上传品牌 VI 手册（PDF/PPTX）、过往结案文档或视觉参考图后，AI 拆解 Brief 与做品牌分析时会自动引用文档摘录。'
-              : '当前分类下暂无关联资产'}
+          <div
+            className={`py-10 text-center border-y ${CLIENT_DIVIDER} text-[12.5px] text-zinc-500 dark:text-zinc-400`}
+          >
+            {clientAssets.length === 0 ? '暂无关联资产' : '当前分类下暂无关联资产'}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filteredAssets.map((item) => (
               <div
                 key={item.id}
-                className={`group rounded-xl border ${CLIENT_DIVIDER} bg-white dark:bg-[#17181B] hover:border-[#225d4e]/45 overflow-hidden flex flex-col transition-colors`}
+                className={`group rounded-xl border ${CLIENT_DIVIDER} bg-white dark:bg-[#17181B] hover:border-[#225d4e]/45 dark:hover:border-emerald-400/40 overflow-hidden flex flex-col transition-colors`}
               >
                 <button
                   type="button"
-                  onClick={() => openLibrary({ clientId: draft.id, assetId: item.id, scope: 'library' })}
-                  className={`h-28 w-full overflow-hidden border-b ${CLIENT_DIVIDER} text-left`}
+                  onClick={() =>
+                    openLibrary({ clientId: draft.id, assetId: item.id, scope: 'library' })
+                  }
+                  className={`ae-media-zoom h-28 w-full overflow-hidden border-b ${CLIENT_DIVIDER} text-left block`}
                 >
                   <AssetCover item={item} />
                 </button>
@@ -320,7 +316,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => void openAssetFile(item)}
-                          className="text-[11px] text-zinc-500 hover:text-[#225d4e] dark:hover:text-emerald-300 px-1.5 py-0.5 rounded hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                          className="ae-press text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300 px-1.5 py-0.5 rounded hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                         >
                           打开原件
                         </button>
@@ -330,7 +326,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                           type="button"
                           onClick={() => void openAssetSource(item.sourceUrl)}
                           title="打开来源链接"
-                          className="p-1 text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300"
+                          className="ae-press p-1 text-zinc-500 dark:text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300"
                         >
                           <ExternalLink className="w-3 h-3" />
                         </button>
@@ -339,7 +335,8 @@ export const ClientReferencesTab: React.FC<Props> = ({
                         type="button"
                         onClick={() => void handleUnlinkAsset(item)}
                         title="取消与该客户关联"
-                        className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-rose-500 transition-opacity"
+                        aria-label={`取消关联 ${item.title}`}
+                        className="ae-press ae-reveal p-1 text-zinc-400 hover:text-rose-500"
                       >
                         <Unlink className="w-3 h-3" />
                       </button>
@@ -359,11 +356,13 @@ export const ClientReferencesTab: React.FC<Props> = ({
         </h3>
 
         {draft.referenceLinks.length > 0 && (
-          <div className={`border-t ${CLIENT_DIVIDER} divide-y divide-black/[0.06] dark:divide-white/[0.07]`}>
+          <div
+            className={`border-t ${CLIENT_DIVIDER} divide-y divide-black/[0.06] dark:divide-white/[0.07]`}
+          >
             {draft.referenceLinks.map((rl) => (
               <div
                 key={rl.id}
-                className="group py-3 px-1 flex items-start justify-between gap-4 hover:bg-black/[0.02] dark:hover:bg-white/[0.025] transition-colors"
+                className="ae-row group py-3 px-2.5 flex items-start justify-between gap-4 hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -388,7 +387,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                         type="button"
                         onClick={() => onCaptureAsset('url', rl.url)}
                         title="剪藏到个人资产库"
-                        className="text-[11px] px-2 py-1 rounded text-zinc-500 hover:text-[#225d4e] dark:hover:text-emerald-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                        className="ae-press ae-reveal text-[11px] px-2 py-1 rounded text-zinc-500 dark:text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                       >
                         转存资产库
                       </button>
@@ -396,7 +395,8 @@ export const ClientReferencesTab: React.FC<Props> = ({
                         type="button"
                         onClick={() => void window.aeStudio.openExternal(rl.url)}
                         title="打开外链"
-                        className="p-1.5 text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300"
+                        aria-label="打开外链"
+                        className="ae-press p-1.5 text-zinc-500 dark:text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </button>
@@ -412,8 +412,8 @@ export const ClientReferencesTab: React.FC<Props> = ({
                         true
                       )
                     }
-                    aria-label="删除参考条目"
-                    className="opacity-0 group-hover:opacity-100 p-1.5 text-zinc-400 hover:text-rose-500 transition-opacity"
+                    aria-label={`删除参考条目 ${rl.title}`}
+                    className="ae-press ae-reveal p-1.5 text-zinc-400 hover:text-rose-500"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -477,18 +477,20 @@ export const ClientReferencesTab: React.FC<Props> = ({
       {/* ==================== SECTION 3: COMPETITORS & BENCHMARKS ==================== */}
       <section className={`pt-7 border-t ${CLIENT_DIVIDER} space-y-3.5`}>
         <div className="flex items-center gap-2">
-          <Swords className="w-4 h-4 text-zinc-400 shrink-0" />
+          <Swords className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
           <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
             主要竞品与对标品牌 ({draft.competitors.length})
           </h3>
         </div>
 
         {draft.competitors.length > 0 && (
-          <div className={`border-t ${CLIENT_DIVIDER} divide-y divide-black/[0.06] dark:divide-white/[0.07]`}>
+          <div
+            className={`border-t ${CLIENT_DIVIDER} divide-y divide-black/[0.06] dark:divide-white/[0.07]`}
+          >
             {draft.competitors.map((comp, idx) => (
               <div
                 key={comp.id}
-                className="group py-3 grid grid-cols-1 md:grid-cols-[180px_220px_minmax(0,1fr)_auto] gap-2.5 items-center"
+                className="ae-row group py-2.5 px-2 grid grid-cols-1 md:grid-cols-[180px_220px_minmax(0,1fr)_auto] gap-2 items-center hover:bg-black/[0.015] dark:hover:bg-white/[0.02]"
               >
                 <input
                   value={comp.name}
@@ -498,7 +500,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                     onUpdate({ competitors: next })
                   }}
                   placeholder="竞品 / 对标品牌名"
-                  className={`${CLIENT_INPUT} font-medium`}
+                  className={`${CLIENT_INPUT_QUIET} font-medium`}
                 />
                 <input
                   value={comp.positioning}
@@ -508,7 +510,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                     onUpdate({ competitors: next })
                   }}
                   placeholder="定位 / 特色标签"
-                  className={CLIENT_INPUT}
+                  className={CLIENT_INPUT_QUIET}
                 />
                 <input
                   value={comp.note}
@@ -518,7 +520,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                     onUpdate({ competitors: next })
                   }}
                   placeholder="近期线下打法与我方差异化策略…"
-                  className={CLIENT_INPUT}
+                  className={CLIENT_INPUT_QUIET}
                 />
                 <button
                   type="button"
@@ -529,7 +531,7 @@ export const ClientReferencesTab: React.FC<Props> = ({
                     )
                   }
                   aria-label={`移除 ${comp.name}`}
-                  className="opacity-0 group-hover:opacity-100 p-1.5 text-zinc-400 hover:text-rose-500 transition-opacity justify-self-end"
+                  className="ae-press ae-reveal p-1.5 text-zinc-400 hover:text-rose-500 justify-self-end"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

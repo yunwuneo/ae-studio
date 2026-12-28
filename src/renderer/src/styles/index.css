@@ -14,6 +14,47 @@
     --ae-accent: #225d4e;
     --ae-accent-hover: #1b4b3e;
     --ae-accent-soft: rgba(34, 93, 78, 0.09);
+    --ae-edge-selected: #225d4e;
+
+    /* Calibrated physical motion vocabulary */
+    --dur-touch: 120ms;
+    --dur-move: 240ms;
+    --dur-commit: 320ms;
+    --dur-exit: 160ms;
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-move: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-spring: var(--ease-move);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+    --ease-tactile: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+
+    /* Unified Progress Meter Tokens */
+    --ae-meter-track: rgba(0, 0, 0, 0.09);
+    --ae-meter-track-hover: rgba(0, 0, 0, 0.15);
+    --ae-meter-fill: #225d4e;
+    --ae-meter-fill-soft: rgba(34, 93, 78, 0.3);
+    --ae-meter-active: rgba(34, 93, 78, 0.42);
+    --ae-meter-warn: #d97706;
+    --ae-meter-danger: #e11d48;
+    --ae-meter-danger-soft: rgba(225, 29, 72, 0.28);
+    --ae-meter-groove-inset: inset 0 1px 1.5px rgba(0, 0, 0, 0.07);
+    --ae-meter-halo: var(--ae-bg);
+
+    /* Apple-Inspired Translucent Sheet & Popover Tokens */
+    --ae-sheet-bg: rgba(255, 255, 255, 0.88);
+    --ae-sheet-bg-solid: #ffffff;
+    --ae-sheet-well: rgba(0, 0, 0, 0.035);
+    --ae-sheet-hairline: rgba(0, 0, 0, 0.07);
+    --ae-sheet-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.1),
+      0 1px 2px rgba(0, 0, 0, 0.04),
+      0 12px 28px -6px rgba(0, 0, 0, 0.12),
+      0 32px 64px -12px rgba(0, 0, 0, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --ae-popover-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.12),
+      0 8px 24px -4px rgba(0, 0, 0, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.8);
   }
 
   html,
@@ -37,12 +78,57 @@
     --ae-surface: #17181b;
     --ae-sidebar: #141518;
     --ae-border: rgba(255, 255, 255, 0.08);
+    --ae-edge-selected: #5cb89e;
+
+    /* Unified Progress Meter Tokens (Dark) */
+    --ae-meter-track: rgba(255, 255, 255, 0.11);
+    --ae-meter-track-hover: rgba(255, 255, 255, 0.18);
+    --ae-meter-fill: #5cb89e;
+    --ae-meter-fill-soft: rgba(92, 184, 158, 0.32);
+    --ae-meter-active: rgba(92, 184, 158, 0.48);
+    --ae-meter-warn: #f0b445;
+    --ae-meter-danger: #f47a8d;
+    --ae-meter-danger-soft: rgba(244, 122, 141, 0.3);
+    --ae-meter-groove-inset: inset 0 1px 1.5px rgba(0, 0, 0, 0.45);
+    --ae-meter-halo: var(--ae-bg);
+
+    /* Apple-Inspired Translucent Sheet & Popover Tokens (Dark) */
+    --ae-sheet-bg: rgba(32, 33, 37, 0.86);
+    --ae-sheet-bg-solid: #1e1f23;
+    --ae-sheet-well: rgba(255, 255, 255, 0.05);
+    --ae-sheet-hairline: rgba(255, 255, 255, 0.08);
+    --ae-sheet-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.65),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 16px 40px -8px rgba(0, 0, 0, 0.55),
+      0 40px 80px -16px rgba(0, 0, 0, 0.5);
+    --ae-popover-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.6),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
+      0 10px 28px -6px rgba(0, 0, 0, 0.55);
   }
 
   html.dark,
   .dark body,
   .dark #root {
     color: #f4f4f5;
+  }
+
+  /* Universal crisp keyboard focus & subtle mechanical press feel on enabled buttons */
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  [tabindex="0"]:focus-visible {
+    outline: 1.5px solid rgba(34, 93, 78, 0.55);
+    outline-offset: 1px;
+  }
+
+  html.dark button:focus-visible,
+  html.dark [tabindex="0"]:focus-visible {
+    outline-color: rgba(74, 179, 148, 0.55);
   }
 }
 
@@ -70,8 +156,9 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 120, 128, 0.22);
+  background: rgba(120, 120, 128, 0.2);
   border-radius: 999px;
+  transition: background-color 150ms ease;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -82,17 +169,151 @@
   display: none;
 }
 
-@keyframes ae-drawer-in {
-  from { transform: translateX(24px); opacity: 0.92; }
-  to { transform: translateX(0); opacity: 1; }
+/* Tactile button & surface craft utilities (Zero glow, zero neon, zero heavy shadows) */
+.ae-press {
+  transition:
+    transform 130ms var(--ease-out-expo),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease,
+    box-shadow 180ms ease;
 }
 
-@keyframes library-inspector-in {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
+.ae-press:active:not(:disabled) {
+  transform: scale(0.972);
 }
 
-/* Architectural spatial drafting grid for Splash & Onboarding */
+.ae-btn-primary {
+  background-color: #225d4e;
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 1px 1.5px rgba(17, 45, 38, 0.16);
+  transition:
+    transform 130ms var(--ease-out-expo),
+    background-color 150ms ease,
+    box-shadow 160ms ease,
+    opacity 150ms ease;
+}
+
+.ae-btn-primary:hover:not(:disabled) {
+  background-color: #1b4b3e;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 2px 4px rgba(17, 45, 38, 0.2);
+}
+
+.ae-btn-primary:active:not(:disabled) {
+  transform: scale(0.972);
+  background-color: #174035;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+html.dark .ae-btn-primary:hover:not(:disabled) {
+  background-color: #28705e;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+html.dark .ae-btn-primary:active:not(:disabled) {
+  background-color: #1f5a4b;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.ae-btn-secondary {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition:
+    transform 130ms var(--ease-out-expo),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 160ms ease;
+}
+
+html.dark .ae-btn-secondary {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+.ae-btn-secondary:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+/* Editorial interactive row with gliding left hairline accent tick */
+.ae-row {
+  position: relative;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.ae-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 2px;
+  border-radius: 999px;
+  background-color: var(--ae-accent);
+  opacity: 0;
+  transform: scaleY(0.35);
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--ease-spring);
+}
+
+html.dark .ae-row::before {
+  background-color: #4ab394;
+}
+
+.ae-row:hover::before,
+.ae-row:focus-visible::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.ae-row:focus-visible {
+  background-color: rgba(0, 0, 0, 0.025);
+}
+
+html.dark .ae-row:focus-visible {
+  background-color: rgba(255, 255, 255, 0.035);
+}
+
+/* Composer crisp desk-paper elevation (ultra-subtle optical edge, zero bloom) */
+.ae-composer {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  transition:
+    border-color 180ms ease,
+    box-shadow 220ms var(--ease-out-expo),
+    background-color 180ms ease;
+}
+
+.ae-composer:focus-within {
+  box-shadow:
+    0 0 0 3px rgba(34, 93, 78, 0.085),
+    0 2px 8px rgba(0, 0, 0, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+html.dark .ae-composer {
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html.dark .ae-composer:focus-within {
+  box-shadow:
+    0 0 0 3px rgba(74, 179, 148, 0.12),
+    0 2px 10px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Architectural spatial drafting grid for Splash, Onboarding & Agent Atelier */
 .ae-blueprint-grid {
   background-image:
     linear-gradient(to right, rgba(24, 24, 27, 0.042) 1px, transparent 1px),
@@ -106,6 +327,33 @@ html.dark .ae-blueprint-grid {
   background-image:
     linear-gradient(to right, rgba(244, 244, 245, 0.042) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(244, 244, 245, 0.042) 1px, transparent 1px);
+}
+
+/* Whisper-subtle drafting grid for the Agent landing atelier */
+.ae-atelier-grid {
+  background-image:
+    linear-gradient(to right, rgba(24, 24, 27, 0.026) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 24, 27, 0.026) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 68% 58% at 50% 42%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.2) 52%, transparent 82%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 58% at 50% 42%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.2) 52%, transparent 82%);
+}
+
+html.dark .ae-atelier-grid {
+  background-image:
+    linear-gradient(to right, rgba(244, 244, 245, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 244, 245, 0.028) 1px, transparent 1px);
+}
+
+/* Keyframes */
+@keyframes ae-drawer-in {
+  from { transform: translateX(24px); opacity: 0.92; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes library-inspector-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
 }
 
 @keyframes ae-stroke-draw {
@@ -146,7 +394,99 @@ html.dark .ae-blueprint-grid {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
+  }
+}
+
+@keyframes ae-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-slide-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-popover-up {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-check-pop {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.4;
+  }
+  65% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes ae-message-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
@@ -177,26 +517,131 @@ html.dark .ae-blueprint-grid {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
+@keyframes ae-spin-once {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ae-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes ae-pulse-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes ae-edge-flow {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Unified enter / reveal / optical zoom / commit keyframes */
+@keyframes ae-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--ae-enter-x, 0), var(--ae-enter-y, 6px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-star-pop {
+  0% {
+    transform: scale(0.7) rotate(-18deg);
+  }
+  60% {
+    transform: scale(1.18) rotate(4deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes ae-ping-once {
+  from {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes ae-row-flash {
+  from {
+    background-color: rgba(34, 93, 78, 0.1);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes ae-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ae-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Animation helper classes */
 .ae-animate-stroke {
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
-  animation: ae-stroke-draw 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: ae-stroke-draw 720ms var(--ease-spring) forwards;
 }
 
 .ae-animate-stroke-inner {
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
-  animation: ae-stroke-draw 560ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+  animation: ae-stroke-draw 560ms var(--ease-spring) 240ms forwards;
 }
 
 .ae-animate-facet {
   transform-origin: 32px 26px;
   opacity: 0;
-  animation: ae-facet-in 520ms cubic-bezier(0.16, 1, 0.3, 1) 360ms forwards;
+  animation: ae-facet-in 520ms var(--ease-out-expo) 360ms forwards;
 }
 
 .ae-animate-tick {
@@ -206,13 +651,13 @@ html.dark .ae-blueprint-grid {
 
 .ae-animate-rise {
   opacity: 0;
-  animation: ae-rise-in 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: ae-rise-in 460ms var(--ease-out-expo) forwards;
 }
 
 .ae-animate-rule {
   transform-origin: center;
   opacity: 0;
-  animation: ae-rule-expand 520ms cubic-bezier(0.22, 1, 0.36, 1) 340ms forwards;
+  animation: ae-rule-expand 520ms var(--ease-spring) 340ms forwards;
 }
 
 .ae-animate-sweep {
@@ -220,26 +665,292 @@ html.dark .ae-blueprint-grid {
 }
 
 .ae-animate-step {
-  animation: ae-step-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ae-step-in 240ms var(--ease-out-expo) both;
+}
+
+.ae-spin-once {
+  animation: ae-spin-once 600ms var(--ease-out-expo) 1;
+}
+
+.ae-view-enter {
+  animation: ae-view-enter 220ms var(--ease-out-expo) both;
+}
+
+.ae-slide-enter {
+  animation: ae-slide-enter 230ms var(--ease-out-expo) both;
+}
+
+.ae-popover-in {
+  animation: ae-popover-in 175ms var(--ease-out-expo) both;
+}
+
+.ae-popover-up {
+  animation: ae-popover-up 175ms var(--ease-out-expo) both;
+}
+
+.ae-toast-in {
+  animation: ae-toast-in 240ms var(--ease-out-expo) both;
+}
+
+.ae-check-pop {
+  animation: ae-check-pop var(--dur-commit) var(--ease-out-expo) both;
+}
+
+.ae-enter {
+  animation: ae-enter var(--dur-move) var(--ease-out-expo) both;
+  animation-delay: calc(min(var(--i, 0), 14) * 16ms);
+}
+
+.ae-reveal {
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity var(--dur-touch) ease,
+    transform var(--dur-move) var(--ease-out-expo);
+}
+
+.group:hover .ae-reveal,
+.group:focus-within .ae-reveal {
+  opacity: 1;
+  transform: none;
+}
+
+.ae-media-zoom img {
+  transition: transform 700ms var(--ease-out-expo);
+}
+
+.group:hover .ae-media-zoom img {
+  transform: scale(1.035);
+}
+
+.ae-star-pop {
+  animation: ae-star-pop var(--dur-commit) var(--ease-out-expo) both;
+}
+
+.ae-ping-once {
+  animation: ae-ping-once 700ms var(--ease-out-expo) 1 both;
+}
+
+.ae-row-flash {
+  animation: ae-row-flash 900ms ease-out both;
+}
+
+.ae-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    currentColor 0 1px,
+    transparent 1px 4px
+  );
+}
+
+.ae-dialog-in {
+  animation: ae-dialog-in 200ms var(--ease-out-expo) both;
+}
+
+.ae-scrim-in {
+  animation: ae-scrim-in 160ms ease-out both;
+}
+
+.ae-message-in {
+  animation: ae-message-in 240ms var(--ease-out-expo) both;
+}
+
+.ae-chip-in {
+  animation: ae-chip-in 180ms var(--ease-out-expo) both;
+}
+
+.ae-breathe {
+  animation: ae-breathe 2.4s ease-in-out infinite;
+}
+
+.ae-pulse-ring {
+  animation: ae-pulse-ring 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Smooth disclosure wrapper using CSS grid row transition */
+.ae-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms var(--ease-spring),
+    opacity 180ms ease;
+}
+
+.ae-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ae-collapse > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* React Flow polish for dark/light harmony */
+.react-flow__controls {
+  border-radius: 10px !important;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04) !important;
+}
+
+html.dark .react-flow__controls {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3) !important;
+}
+
+.react-flow__controls-button {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.06) !important;
+  color: #52525b !important;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.react-flow__controls-button:hover {
+  background: #f4f4f5 !important;
+  color: #18181b !important;
+}
+
+html.dark .react-flow__controls-button {
+  background: rgba(23, 24, 27, 0.94) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.07) !important;
+  color: #a1a1aa !important;
+  fill: #a1a1aa !important;
+}
+
+html.dark .react-flow__controls-button:hover {
+  background: #23252b !important;
+  color: #f4f4f5 !important;
+  fill: #f4f4f5 !important;
+}
+
+/* Apple-inspired translucent sheets, popovers, and grouped inset lists */
+.ae-sheet {
+  background: var(--ae-sheet-bg);
+  -webkit-backdrop-filter: blur(40px) saturate(1.6);
+  backdrop-filter: blur(40px) saturate(1.6);
+  box-shadow: var(--ae-sheet-shadow);
+  border-radius: 18px;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .ae-sheet {
+    background: var(--ae-sheet-bg-solid);
+  }
+}
+
+.ae-popover {
+  background: var(--ae-sheet-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow: var(--ae-popover-shadow);
+  border-radius: 12px;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .ae-popover {
+    background: var(--ae-sheet-bg-solid);
+  }
+}
+
+.ae-well {
+  background: var(--ae-sheet-well);
+  border-radius: 12px;
+}
+
+.ae-hairline-inset {
+  position: relative;
+}
+
+.ae-hairline-inset + .ae-hairline-inset::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 1px;
+  background: var(--ae-sheet-hairline);
+  pointer-events: none;
+}
+
+.ae-edge-active path {
+  stroke-dasharray: 5 3;
+  animation: ae-edge-flow 900ms linear 2;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
   .ae-animate-stroke,
   .ae-animate-stroke-inner,
   .ae-animate-facet,
   .ae-animate-tick,
   .ae-animate-rise,
   .ae-animate-rule,
-  .ae-animate-step {
+  .ae-animate-step,
+  .ae-enter,
+  .ae-view-enter,
+  .ae-slide-enter,
+  .ae-popover-in,
+  .ae-popover-up,
+  .ae-toast-in,
+  .ae-check-pop,
+  .ae-star-pop,
+  .ae-row-flash,
+  .ae-dialog-in,
+  .ae-scrim-in,
+  .ae-message-in,
+  .ae-chip-in,
+  .ae-breathe,
+  .ae-edge-active path {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
     stroke-dashoffset: 0 !important;
   }
 
+  .ae-ping-once,
+  .ae-pulse-ring {
+    animation: none !important;
+    opacity: 0 !important;
+    transform: none !important;
+  }
+
+  .ae-spin-once {
+    animation: none !important;
+    transform: none !important;
+  }
+
   .ae-animate-sweep {
     animation: none !important;
     transform: none !important;
     width: 100% !important;
+  }
+
+  .ae-reveal {
+    transform: none !important;
+  }
+
+  .group:hover .ae-media-zoom img {
+    transform: none !important;
+  }
+
+  .ae-press:active:not(:disabled),
+  .ae-btn-primary:active:not(:disabled),
+  .ae-btn-secondary:active:not(:disabled) {
+    transform: none !important;
+  }
+
+  .ae-sheet,
+  .ae-popover {
+    transform: none !important;
   }
 }

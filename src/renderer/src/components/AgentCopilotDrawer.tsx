@@ -6,16 +6,19 @@ import {
   Bot,
   CheckCircle2,
   Eraser,
-  Loader2,
   Maximize2,
   Square,
   Wrench,
   X
 } from 'lucide-react'
-import type { AICapability, AIProviderKind, ProjectStage } from '@shared/types'
-import { useWorkspaceStore } from '../store/useWorkspaceStore'
+import type { AICapability, AIProviderKind } from '@shared/types'
+import { getProjectProgress } from '../features/projects/projectProgress'
+import { type ProjectWorkspaceStage, useWorkspaceStore } from '../store/useWorkspaceStore'
 import { MarkdownProse } from './ui/MarkdownProse'
 import { ModelSwitcher } from './ui/ModelSwitcher'
+import { SegmentedControl } from './ui/SegmentedControl'
+import { useStickToBottom } from './ui/motion'
+import { shortcut } from './ui/shortcut'
 
 const PROVIDER_SHORT_LABEL: Record<AIProviderKind, string> = {
   'local-antigravity': 'Antigravity',
@@ -29,10 +32,11 @@ const PROVIDER_SHORT_LABEL: Record<AIProviderKind, string> = {
   'builtin-demo': '离线推演'
 }
 
-const STAGE_LABEL: Record<ProjectStage, string> = {
+const STAGE_LABEL: Record<ProjectWorkspaceStage, string> = {
+  overview: '项目主页',
   brief: 'Brief 对齐',
   strategy: '策略工坊',
-  execution: '报价物料'
+  execution: '落地执行'
 }
 
 function formatRunSummary(summary?: string): string {
@@ -49,6 +53,7 @@ function formatTime(iso?: string): string {
 
 export const AgentCopilotDrawer: React.FC = () => {
   const {
+    platform,
     agentDrawerOpen,
     setAgentDrawerOpen,
     copilotDraftPrompt,
@@ -74,7 +79,7 @@ export const AgentCopilotDrawer: React.FC = () => {
 
   const [promptInput, setPromptInput] = useState('')
   const [mode, setMode] = useState<'chat' | 'mutate'>('chat')
-  const feedEndRef = useRef<HTMLDivElement | null>(null)
+  const feedScrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -117,67 +122,92 @@ export const AgentCopilotDrawer: React.FC = () => {
       (activeRunMeta.projectId || '__global__') === scopeId
   )
 
-  useEffect(() => {
-    if (!agentDrawerOpen) return
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [agentDrawerOpen, visibleRuns.length, showLiveTurn, liveChatStreamText])
+  useStickToBottom(feedScrollRef, [visibleRuns.length, showLiveTurn, liveChatStreamText], 80)
 
-  if (!agentDrawerOpen) return null
+  const progress = useMemo(
+    () => (project ? getProjectProgress(project) : null),
+    [project]
+  )
 
   const quickChips: Array<{
     label: string
-    capability: AICapability
+    capability?: AICapability
     instruction?: string
+    chatPrompt?: string
     expandChildren?: boolean
   }> =
-    activeStage === 'brief'
-      ? [
-          { label: '重拆 Brief', capability: 'brief_decode' },
-          {
-            label: '补充场地追问',
-            capability: 'brief_decode',
-            instruction: '保留已有重点，补充场地供电、限高与进撤场限制相关对齐追问'
-          }
-        ]
-      : activeStage === 'execution'
+    activeStage === 'overview' && progress
+      ? progress.currentStage === 'brief'
+        ? [{ label: '拆解 Brief', capability: 'brief_decode' }]
+        : progress.currentStage === 'strategy'
+          ? [{ label: '生成 3 套策略', capability: 'strategy_research' }]
+          : progress.currentStage === 'execution'
+            ? [{ label: '拆解报价物料', capability: 'execution_plan' }]
+            : [
+                {
+                  label: '总结项目现状',
+                  chatPrompt:
+                    '请结合当前项目的 Brief、主推策略、报价估算与倒排里程碑，简要总结项目现状与关键风险。'
+                },
+                {
+                  label: '压低预算 15%',
+                  capability: 'execution_plan',
+                  instruction: '通过模块化复用与工艺替换，将整体制作预算下调约 15%'
+                }
+              ]
+      : activeStage === 'brief'
         ? [
-            { label: '重拆报价', capability: 'execution_plan' },
+            { label: '重拆 Brief', capability: 'brief_decode' },
             {
-              label: '压低预算 15%',
-              capability: 'execution_plan',
-              instruction: '通过模块化复用与工艺替换，将整体制作预算下调约 15%'
+              label: '补充场地追问',
+              capability: 'brief_decode',
+              instruction: '保留已有重点，补充场地供电、限高与进撤场限制相关对齐追问'
             }
           ]
-        : selectedNode
+        : activeStage === 'execution'
           ? [
+              { label: '重拆报价', capability: 'execution_plan' },
               {
-                label: '深化节点',
-                capability: 'creative_refine',
-                instruction: '补充更具体的材质工艺与现场体验细节'
-              },
-              {
-                label: '降本 20%',
-                capability: 'creative_refine',
-                instruction: '在保证出片前提下，将本节点制作成本降低约 20%'
-              },
-              {
-                label: '扩写子节点',
-                capability: 'creative_refine',
-                instruction: '拆解 2-3 个可落地执行子节点',
-                expandChildren: true
+                label: '压低预算 15%',
+                capability: 'execution_plan',
+                instruction: '通过模块化复用与工艺替换，将整体制作预算下调约 15%'
               }
             ]
-          : [
-              { label: '重出 3 套策略', capability: 'strategy_research' },
-              {
-                label: '强化打卡点',
-                capability: 'strategy_research',
-                instruction: '增强 3 套方案的首眼视觉记忆点与小红书自然打卡钩子'
-              }
-            ]
+          : selectedNode
+            ? [
+                {
+                  label: '深化节点',
+                  capability: 'creative_refine',
+                  instruction: '补充更具体的材质工艺与现场体验细节'
+                },
+                {
+                  label: '降本 20%',
+                  capability: 'creative_refine',
+                  instruction: '在保证出片前提下，将本节点制作成本降低约 20%'
+                },
+                {
+                  label: '扩写子节点',
+                  capability: 'creative_refine',
+                  instruction: '拆解 2-3 个可落地执行子节点',
+                  expandChildren: true
+                }
+              ]
+            : [
+                { label: '重出 3 套策略', capability: 'strategy_research' },
+                {
+                  label: '强化打卡点',
+                  capability: 'strategy_research',
+                  instruction: '增强 3 套方案的首眼视觉记忆点与小红书自然打卡钩子'
+                }
+              ]
 
   const handleQuickAction = (chip: (typeof quickChips)[number]): void => {
     if (!project || isAgentRunning) return
+    if (chip.chatPrompt) {
+      void sendCopilotChat(project.id, chip.chatPrompt)
+      return
+    }
+    if (!chip.capability) return
     void runAgentTask({
       projectId: project.id,
       capability: chip.capability,
@@ -198,12 +228,15 @@ export const AgentCopilotDrawer: React.FC = () => {
       return
     }
 
+    const mappedStage =
+      activeStage === 'overview' ? (progress?.cta.stage ?? 'brief') : activeStage
+
     const capability: AICapability =
-      activeStage === 'brief'
+      mappedStage === 'brief'
         ? 'brief_decode'
-        : activeStage === 'execution'
+        : mappedStage === 'execution'
           ? 'execution_plan'
-          : selectedNode
+          : selectedNode && activeStage === 'strategy'
             ? 'creative_refine'
             : 'strategy_research'
 
@@ -211,51 +244,63 @@ export const AgentCopilotDrawer: React.FC = () => {
       projectId: project.id,
       capability,
       instruction: text,
-      targetNodeId: selectedNode?.id
+      targetNodeId: activeStage === 'strategy' ? selectedNode?.id : undefined
     })
   }
 
+  const canSend = Boolean(promptInput.trim() && !isAgentRunning)
+
   return (
-    <aside className="w-[312px] shrink-0 h-full flex flex-col border-l border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#17181B]">
-      {/* Fixed Header */}
-      <div className="h-11 shrink-0 px-3.5 flex items-center justify-between border-b border-black/[0.07] dark:border-white/[0.08] app-drag">
-        <div className="flex items-center gap-2 min-w-0">
-          <Bot className="w-4 h-4 text-[#225d4e] dark:text-emerald-400 shrink-0" />
-          <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-            AI 协作者
-          </span>
-        </div>
-        <div className="flex items-center gap-0.5 app-no-drag shrink-0">
-          {project && (
+    <div
+      aria-hidden={!agentDrawerOpen}
+      inert={!agentDrawerOpen}
+      style={{
+        transition: 'width 240ms var(--ease-spring), opacity 180ms ease'
+      }}
+      className={`shrink-0 h-full overflow-hidden ${
+        agentDrawerOpen ? 'w-[312px] opacity-100' : 'w-0 opacity-0 pointer-events-none'
+      }`}
+    >
+      <aside className="w-[312px] h-full flex flex-col border-l border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#17181B]">
+        {/* Fixed Header */}
+        <div className="h-11 shrink-0 px-3.5 flex items-center justify-between border-b border-black/[0.07] dark:border-white/[0.08] app-drag">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bot className="w-4 h-4 text-[#225d4e] dark:text-emerald-400 shrink-0" />
+            <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              AI 协作者
+            </span>
+          </div>
+          <div className="flex items-center gap-0.5 app-no-drag shrink-0">
+            {project && (
+              <button
+                type="button"
+                onClick={() => openAgentWithProject(project.id)}
+                title="在全屏 Agent 中继续"
+                className="ae-press w-6 h-6 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {visibleRuns.length > 0 && (
+              <button
+                type="button"
+                onClick={() => clearCopilotView(scopeId)}
+                title="清空记录"
+                className="ae-press w-6 h-6 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => openAgentWithProject(project.id)}
-              title="在全屏 Agent 中继续"
-              className="w-6 h-6 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              onClick={() => setAgentDrawerOpen(false)}
+              title={`收起 (${shortcut(platform, 'I')})`}
+              className="ae-press w-6 h-6 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
-              <Maximize2 className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" />
             </button>
-          )}
-          {visibleRuns.length > 0 && (
-            <button
-              type="button"
-              onClick={() => clearCopilotView(scopeId)}
-              title="清空记录"
-              className="w-6 h-6 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-            >
-              <Eraser className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setAgentDrawerOpen(false)}
-            title="收起 (⌘I)"
-            className="w-6 h-6 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          </div>
         </div>
-      </div>
 
       {/* Hairline Context Strip */}
       {project && (
@@ -275,13 +320,18 @@ export const AgentCopilotDrawer: React.FC = () => {
       )}
 
       {/* Local Scroll Conversation Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3.5 space-y-4 selectable">
+      <div
+        ref={feedScrollRef}
+        className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3.5 space-y-4 selectable"
+      >
         {visibleRuns.length === 0 && !showLiveTurn ? (
-          <div className="h-full flex flex-col items-center justify-center text-center px-4 text-zinc-400">
+          <div className="h-full flex flex-col items-center justify-center text-center px-4 text-zinc-500 dark:text-zinc-400">
             <Bot className="w-5 h-5 mb-2 opacity-40" />
             <div className="text-[12px] text-zinc-500 dark:text-zinc-400">
               {project
-                ? `围绕「${STAGE_LABEL[activeStage]}」对话或直接修改数据`
+                ? activeStage === 'overview'
+                  ? `围绕「${project.name}」提问或推进下一步`
+                  : `围绕「${STAGE_LABEL[activeStage]}」对话或直接修改数据`
                 : '直接让 Agent 新建客户/项目或查询全局数据'}
             </div>
           </div>
@@ -293,7 +343,7 @@ export const AgentCopilotDrawer: React.FC = () => {
               const isCancelled = run.status === 'cancelled'
               const isChat = run.capability === 'agent_chat'
               return (
-                <div key={run.id} className="space-y-2">
+                <div key={run.id} className="ae-message-in space-y-2">
                   <div className="flex justify-end">
                     <div className="max-w-[88%] rounded-lg bg-black/[0.055] dark:bg-white/[0.08] text-zinc-900 dark:text-zinc-100 px-3 py-1.5 text-[12px] leading-relaxed">
                       {userPrompt}
@@ -331,16 +381,16 @@ export const AgentCopilotDrawer: React.FC = () => {
                     ) : (
                       <div className="flex items-start gap-1.5 text-[12px] leading-relaxed">
                         {isCancelled ? (
-                          <Ban className="w-3.5 h-3.5 mt-0.5 shrink-0 text-zinc-400" />
+                          <Ban className="w-3.5 h-3.5 mt-0.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
                         ) : (
                           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-rose-500" />
                         )}
-                        <span className={isCancelled ? 'text-zinc-400' : 'text-rose-500'}>
+                        <span className={isCancelled ? 'text-zinc-500 dark:text-zinc-400' : 'text-rose-500'}>
                           {run.errorMessage || (isCancelled ? '已中止' : '执行失败')}
                         </span>
                       </div>
                     )}
-                    <div className="flex items-center justify-between text-[10.5px] text-zinc-400 tabular-nums">
+                    <div className="flex items-center justify-between text-[10.5px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                       <span>{PROVIDER_SHORT_LABEL[run.providerUsed] || run.providerUsed}</span>
                       <span>{formatTime(run.completedAt || run.startedAt)}</span>
                     </div>
@@ -350,29 +400,20 @@ export const AgentCopilotDrawer: React.FC = () => {
             })}
 
             {showLiveTurn && activeRunMeta && (
-              <div className="space-y-2">
+              <div className="ae-message-in space-y-2">
                 <div className="flex justify-end">
                   <div className="max-w-[88%] rounded-lg bg-black/[0.055] dark:bg-white/[0.08] text-zinc-900 dark:text-zinc-100 px-3 py-1.5 text-[12px]">
                     {activeRunMeta.instruction || activeRunMeta.title}
                   </div>
                 </div>
-                <div className="border-l-2 border-[#225d4e]/50 pl-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
-                    <span className="inline-flex items-center gap-1.5 min-w-0">
-                      {latestLiveStatus?.phase === 'tool' ? (
-                        <Wrench className="w-3 h-3 text-[#225d4e] dark:text-emerald-400 shrink-0" />
-                      ) : (
-                        <Loader2 className="w-3 h-3 animate-spin text-[#225d4e] dark:text-emerald-400 shrink-0" />
-                      )}
-                      <span className="truncate">{latestLiveStatus?.text || '处理中…'}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void cancelActiveRun()}
-                      className="text-[11px] text-zinc-400 hover:text-rose-500 shrink-0"
-                    >
-                      中止
-                    </button>
+                <div className="border-l-2 border-[#225d4e]/55 pl-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-500 dark:text-zinc-400 min-w-0">
+                    {latestLiveStatus?.phase === 'tool' ? (
+                      <Wrench className="w-3 h-3 text-[#225d4e] dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#225d4e] dark:bg-emerald-400 shrink-0" />
+                    )}
+                    <span className="truncate">{latestLiveStatus?.text || '处理中…'}</span>
                   </div>
                   {liveChatStreamText && (
                     <MarkdownProse content={liveChatStreamText} className="!text-[12px]" />
@@ -382,7 +423,6 @@ export const AgentCopilotDrawer: React.FC = () => {
             )}
           </>
         )}
-        <div ref={feedEndRef} />
       </div>
 
       {/* Fixed Bottom Composer */}
@@ -398,7 +438,7 @@ export const AgentCopilotDrawer: React.FC = () => {
                 type="button"
                 disabled={isAgentRunning}
                 onClick={() => handleQuickAction(chip)}
-                className="px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.09] text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300 disabled:opacity-40 transition-colors"
+                className="ae-press px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.09] text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300 disabled:opacity-40"
               >
                 {chip.label}
               </button>
@@ -406,7 +446,7 @@ export const AgentCopilotDrawer: React.FC = () => {
           </div>
         )}
 
-        <div className="rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50/70 dark:bg-[#141518] focus-within:border-[#225d4e] transition-colors">
+        <div className="ae-composer rounded-xl border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50/70 dark:bg-[#141518] focus-within:border-[#225d4e]">
           <textarea
             ref={inputRef}
             rows={2}
@@ -421,7 +461,9 @@ export const AgentCopilotDrawer: React.FC = () => {
             placeholder={
               mode === 'chat' || !project
                 ? project
-                  ? '提问或直接下达操作（改预算/物料/策略/导出）…'
+                  ? activeStage === 'overview'
+                    ? `围绕「${project.name}」提问或推进下一步`
+                    : '提问或直接下达操作（改预算/物料/策略/导出）…'
                   : '新建客户/项目、查询或修改全局数据…'
                 : selectedNode && activeStage === 'strategy'
                   ? `微调「${selectedNode.title}」…`
@@ -431,32 +473,22 @@ export const AgentCopilotDrawer: React.FC = () => {
           />
 
           <div className="px-2 pb-1.5 flex items-center justify-between flex-nowrap gap-1.5">
-            <div className="inline-flex rounded-md bg-black/[0.05] dark:bg-white/[0.07] p-0.5 text-[10.5px] shrink-0">
-              <button
-                type="button"
-                onClick={() => setMode('chat')}
-                className={`px-1.5 py-0.5 rounded transition-colors ${
-                  mode === 'chat' || !project
-                    ? 'bg-white dark:bg-[#24262C] text-zinc-900 dark:text-zinc-100 font-medium'
-                    : 'text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
+            {project ? (
+              <SegmentedControl
+                size="xs"
+                ariaLabel="协作者模式"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: 'chat', label: '执行' },
+                  { value: 'mutate', label: '重算' }
+                ]}
+              />
+            ) : (
+              <span className="px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] text-[10.5px] font-medium text-zinc-700 dark:text-zinc-200">
                 执行
-              </button>
-              {project && (
-                <button
-                  type="button"
-                  onClick={() => setMode('mutate')}
-                  className={`px-1.5 py-0.5 rounded transition-colors ${
-                    mode === 'mutate'
-                      ? 'bg-white dark:bg-[#24262C] text-zinc-900 dark:text-zinc-100 font-medium'
-                      : 'text-zinc-500 dark:text-zinc-400'
-                  }`}
-                >
-                  重算
-                </button>
-              )}
-            </div>
+              </span>
+            )}
 
             <div className="flex items-center gap-1 flex-nowrap min-w-0">
               <ModelSwitcher compact />
@@ -464,7 +496,7 @@ export const AgentCopilotDrawer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void cancelActiveRun()}
-                  className="w-6 h-6 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center shrink-0"
+                  className="ae-press w-6 h-6 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center hover:opacity-85 dark:hover:bg-white shrink-0"
                   title="中止"
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
@@ -472,17 +504,22 @@ export const AgentCopilotDrawer: React.FC = () => {
               ) : (
                 <button
                   type="submit"
-                  disabled={!promptInput.trim()}
-                  className="w-6 h-6 rounded-full bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-30 text-white flex items-center justify-center transition-colors shrink-0"
+                  disabled={!canSend}
+                  className={`group w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all duration-150 ${
+                    canSend
+                      ? 'bg-[#225d4e]/12 text-[#225d4e] dark:bg-emerald-400/15 dark:text-emerald-300 hover:bg-[#225d4e]/20 dark:hover:bg-emerald-400/25 scale-100'
+                      : 'bg-black/[0.08] dark:bg-white/[0.1] text-zinc-400 scale-[0.92] cursor-not-allowed'
+                  }`}
                   title="发送"
                 >
-                  <ArrowUp className="w-3.5 h-3.5" />
+                  <ArrowUp className="w-3.5 h-3.5 transition-transform duration-150 group-hover:-translate-y-[1px]" />
                 </button>
               )}
             </div>
           </div>
         </div>
       </form>
-    </aside>
+      </aside>
+    </div>
   )
 }

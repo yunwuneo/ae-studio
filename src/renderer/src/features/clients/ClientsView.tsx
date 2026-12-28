@@ -40,12 +40,11 @@ export const ClientsView: React.FC = () => {
         />
       )}
 
-      {newModalOpen && (
-        <NewClientModal
-          onClose={() => setNewModalOpen(false)}
-          onCreate={handleCreateClient}
-        />
-      )}
+      <NewClientModal
+        open={newModalOpen}
+        onClose={() => setNewModalOpen(false)}
+        onCreate={handleCreateClient}
+      />
     </>
   )
 }

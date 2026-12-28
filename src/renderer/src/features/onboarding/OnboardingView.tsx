@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,7 +18,10 @@ import {
 import { PROVIDER_MODEL_CATALOG } from '@shared/presets'
 import type { AICapability, AIProviderKind, AISettings, ProviderDetectionResult } from '@shared/types'
 import { BrandMark } from '../../components/ui/BrandMark'
+import { useReducedMotion } from '../../components/ui/motion'
 import { ProviderLogo } from '../../components/ui/ProviderLogo'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { modKeyLabel } from '../../components/ui/shortcut'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { AgentScanStep } from './AgentScanStep'
 
@@ -31,8 +34,8 @@ const CORE_MODULES = [
     title: 'Agent 对话入口',
     shortDesc: '拖入 Brief 即建项',
     icon: MessageSquare,
-    summary: '打开应用默认进入极简对话入口。直接粘贴客户微信记录，或拖入 PDF / Word / PPT / 截图，自动识别活动类型并建项拆解。',
-    outputs: ['自由客策咨询与核价', 'Brief 文档自动建项', '对话流内产物卡片直达工作台']
+    summary: '粘贴微信记录或拖入附件，直接建项并拆解需求。',
+    outputs: ['自由客策咨询与核价', '附件自动识别建项', '对话结果直达工作台']
   },
   {
     id: 'brief',
@@ -40,8 +43,8 @@ const CORE_MODULES = [
     title: 'Brief 拆解对齐',
     shortDesc: '缺口雷达与追问卡片',
     icon: ClipboardList,
-    summary: '结合快闪 / 巡展 / 小型展会行业准则，自动提取显性要求与隐含风险，生成 5–8 项交互式追问卡片与私下备注基准。',
-    outputs: ['显性目标与红线提炼', '缺口雷达与待问客户标记', '已对齐需求基准快照']
+    summary: '提取目标与红线，列出缺口追问卡与对齐基准。',
+    outputs: ['目标与红线提炼', '缺口雷达与追问标记', '需求基准快照']
   },
   {
     id: 'strategy',
@@ -49,8 +52,8 @@ const CORE_MODULES = [
     title: '策略创意工坊',
     shortDesc: '多方向 · 脑图 · PPT',
     icon: Sparkles,
-    summary: '同一策略模型联动五种视图：多套创意方向对比、可局部扩写的 React Flow 思维导图、联网灵感板与逐页提案大纲。',
-    outputs: ['多套差异化策略方向对比', '节点级 AI 扩写思维导图', '一键导出可编辑 .pptx 提案']
+    summary: '同源联动方向对比、可扩写导图、灵感与大纲。',
+    outputs: ['多套策略方向对比', '节点级扩写思维导图', '导出可编辑 .pptx 提案']
   },
   {
     id: 'execution',
@@ -58,9 +61,15 @@ const CORE_MODULES = [
     title: '报价与物料框架',
     shortDesc: '点位 · 报价 · 倒排',
     icon: Layers,
-    summary: '基于定稿策略一键拆解空间点位制作项、分项预算估算区间与开展前倒排里程碑，自动高亮超支风险。',
-    outputs: ['点位物料与工艺尺寸表', '预算区间核价与降本建议', '一键导出多 Sheet .xlsx']
+    summary: '按定稿方案拆解点位、工艺尺寸与预算区间。',
+    outputs: ['点位物料与工艺表', '预算区间与降本建议', '导出多表 .xlsx 报价']
   }
+] as const
+
+const SLASH_COMMANDS = [
+  { cmd: '/brief', desc: '拆解客户需求与缺口雷达' },
+  { cmd: '/strategy', desc: '生成多套差异化策略方向' },
+  { cmd: '/execution', desc: '拆解报价区间与物料点位' }
 ] as const
 
 const CORE_ROUTING_CAPABILITIES: AICapability[] = [
@@ -154,6 +163,104 @@ function applyPrimaryToSettings(
   }
 }
 
+const MiniComposerPlayground: React.FC = () => {
+  const [value, setValue] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
+  const [activeIndex, setActiveIndex] = useState(0)
+
+  const showSlashMenu = value.startsWith('/') && !value.includes(' ')
+  const filtered = showSlashMenu
+    ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(value.toLowerCase()))
+    : []
+
+  const chooseCommand = (cmd: string) => {
+    setPicked(cmd)
+    setValue(`${cmd} `)
+    setActiveIndex(0)
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between text-[11.5px] text-zinc-500 dark:text-zinc-400">
+        <span>试一下：在下方输入 <code className="font-mono text-zinc-700 dark:text-zinc-300">/</code> 唤出快捷指令</span>
+        {picked && (
+          <span className="ae-chip-in inline-flex items-center gap-1 rounded-full bg-[#225d4e]/10 dark:bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-[#225d4e] dark:text-emerald-300">
+            <Check className="w-3 h-3" />
+            已触发 {picked}
+          </span>
+        )}
+      </div>
+
+      <div className="relative">
+        {showSlashMenu && filtered.length > 0 && (
+          <div
+            role="listbox"
+            aria-label="快捷指令预览"
+            className="ae-popover-up absolute left-0 right-0 bottom-full mb-2 z-20 rounded-xl border border-black/[0.09] dark:border-white/[0.12] bg-white dark:bg-[#1C1D22] p-1 shadow-[0_8px_28px_rgba(0,0,0,0.1)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+          >
+            {filtered.map((item, idx) => (
+              <button
+                key={item.cmd}
+                type="button"
+                role="option"
+                aria-selected={idx === activeIndex}
+                onClick={() => chooseCommand(item.cmd)}
+                onMouseEnter={() => setActiveIndex(idx)}
+                className={`w-full px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left text-[12.5px] transition-colors ${
+                  idx === activeIndex
+                    ? 'bg-[#225d4e]/[0.09] dark:bg-emerald-500/15 text-[#225d4e] dark:text-emerald-300'
+                    : 'text-zinc-800 dark:text-zinc-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                }`}
+              >
+                <code className="font-mono font-medium">{item.cmd}</code>
+                <span className="text-[11.5px] text-zinc-500 dark:text-zinc-400">{item.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="ae-composer rounded-xl border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] px-3 py-2.5 flex items-center gap-2">
+          <input
+            type="text"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value)
+              setActiveIndex(0)
+              if (!e.target.value) setPicked(null)
+            }}
+            onKeyDown={(e) => {
+              if (!showSlashMenu || filtered.length === 0) return
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setActiveIndex((i) => (i + 1) % filtered.length)
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length)
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                chooseCommand(filtered[activeIndex].cmd)
+              }
+            }}
+            placeholder="输入 / 试试 /brief、/strategy 或 /execution…"
+            aria-label="体验快捷指令输入框"
+            className="flex-1 min-w-0 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setValue('/')
+              setActiveIndex(0)
+            }}
+            className="ae-press shrink-0 px-2 py-1 rounded-md text-[11px] font-mono bg-black/[0.045] dark:bg-white/[0.07] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+          >
+            输入 /
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export const OnboardingView: React.FC = () => {
   const {
     platform,
@@ -168,7 +275,9 @@ export const OnboardingView: React.FC = () => {
     replaySplash
   } = useWorkspaceStore()
 
+  const reduced = useReducedMotion()
   const [step, setStep] = useState(0)
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1)
   const [selectedModuleId, setSelectedModuleId] = useState<string>(CORE_MODULES[0].id)
   const [draft, setDraft] = useState<AISettings | null>(() =>
     settings ? structuredClone(settings) : null
@@ -179,9 +288,57 @@ export const OnboardingView: React.FC = () => {
   const [localScanning, setLocalScanning] = useState(false)
   const [startDestination, setStartDestination] = useState<'agent' | 'sample-project'>('agent')
   const [isCompleting, setIsCompleting] = useState(false)
+  const [finishingFill, setFinishingFill] = useState(0)
 
   const autoAppliedRef = useRef(false)
-  const modKey = platform === 'darwin' ? '⌘' : 'Ctrl+'
+  const modKey = modKeyLabel(platform)
+
+  // Shared horizontal sliding bar for Step 0 module tabs
+  const moduleStripRef = useRef<HTMLDivElement>(null)
+  const moduleBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const hasMeasuredModuleBar = useRef(false)
+  const [moduleBar, setModuleBar] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false
+  })
+
+  const goToStep = useCallback((nextStep: number) => {
+    setStep((curr) => {
+      if (nextStep === curr) return curr
+      setStepDirection(nextStep > curr ? 1 : -1)
+      return Math.max(0, Math.min(STEP_LABELS.length - 1, nextStep))
+    })
+  }, [])
+
+  const measureModuleBar = useCallback(() => {
+    const btn = moduleBtnRefs.current[selectedModuleId]
+    if (!btn) return
+    const left = btn.offsetLeft
+    const width = btn.offsetWidth
+    if (width <= 0) return
+    setModuleBar((prev) => {
+      if (prev.left === left && prev.width === width && prev.ready) return prev
+      return { left, width, ready: true }
+    })
+  }, [selectedModuleId])
+
+  useLayoutEffect(() => {
+    if (step !== 0) return
+    measureModuleBar()
+    const raf = requestAnimationFrame(() => {
+      hasMeasuredModuleBar.current = true
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [step, measureModuleBar])
+
+  useLayoutEffect(() => {
+    const el = moduleStripRef.current
+    if (!el || step !== 0 || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => measureModuleBar())
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [step, measureModuleBar])
 
   useEffect(() => {
     if (!draft && settings) {
@@ -221,7 +378,6 @@ export const OnboardingView: React.FC = () => {
     }
   }, [detections, draft, hasManuallyPickedProvider])
 
-  // Trigger a live scan when entering Step 2 if no detections have loaded yet
   const handleScan = useCallback(async () => {
     setLocalScanning(true)
     try {
@@ -297,9 +453,26 @@ export const OnboardingView: React.FC = () => {
   }
 
   const handleThemeChange = (theme: AISettings['theme']): void => {
-    if (!draft) return
+    if (!draft || theme === draft.theme) return
     const next = { ...draft, theme }
-    setDraft(next)
+    const applyDomTheme = () => {
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+      const isDark = theme === 'dark' || (theme === 'system' && prefersDark)
+      document.documentElement.classList.toggle('dark', isDark)
+      setDraft(next)
+    }
+    const docWithVT = document as Document & {
+      startViewTransition?: (cb: () => void) => unknown
+    }
+    if (!reduced && typeof docWithVT.startViewTransition === 'function') {
+      try {
+        docWithVT.startViewTransition(applyDomTheme)
+      } catch {
+        applyDomTheme()
+      }
+    } else {
+      applyDomTheme()
+    }
     void updateSettings(next, { silent: true })
   }
 
@@ -307,6 +480,13 @@ export const OnboardingView: React.FC = () => {
     if (!draft || isCompleting) return
     setIsCompleting(true)
     try {
+      if (!reduced) {
+        for (let i = 1; i <= STEP_LABELS.length; i += 1) {
+          setFinishingFill(i)
+          await new Promise((resolve) => window.setTimeout(resolve, 40))
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 140))
+      }
       await completeOnboarding(draft, destination)
     } finally {
       setIsCompleting(false)
@@ -347,7 +527,7 @@ export const OnboardingView: React.FC = () => {
 
           <span className="h-3.5 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0" />
 
-          {/* Minimal Step Breadcrumb Navigation */}
+          {/* Indicator 1 of 2: Minimal Step Breadcrumb Navigation */}
           <nav aria-label="新手引导步骤" className="app-no-drag hidden sm:flex items-center gap-1">
             {STEP_LABELS.map((label, idx) => {
               const isCurrent = idx === step
@@ -356,13 +536,14 @@ export const OnboardingView: React.FC = () => {
                 <button
                   key={label}
                   type="button"
-                  onClick={() => setStep(idx)}
-                  className={`px-2 py-1 rounded-md text-[11.5px] inline-flex items-center gap-1.5 transition-colors ${
+                  aria-current={isCurrent ? 'step' : undefined}
+                  onClick={() => goToStep(idx)}
+                  className={`ae-press px-2 py-1 rounded-md text-[11.5px] inline-flex items-center gap-1.5 transition-colors ${
                     isCurrent
                       ? 'bg-black/[0.06] dark:bg-white/[0.09] text-zinc-900 dark:text-zinc-100 font-medium'
                       : isDone
                         ? 'text-[#225d4e] dark:text-emerald-400 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                        : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'
                   }`}
                 >
                   <span className="font-mono text-[10.5px] tabular-nums opacity-75">
@@ -385,7 +566,7 @@ export const OnboardingView: React.FC = () => {
                 type="button"
                 onClick={replaySplash}
                 title="重播启动开屏动画"
-                className="h-7 px-2 rounded-md text-[11.5px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 transition-colors"
+                className="ae-press h-7 px-2 rounded-md text-[11.5px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>重播开屏</span>
@@ -397,7 +578,7 @@ export const OnboardingView: React.FC = () => {
             type="button"
             disabled={isCompleting}
             onClick={() => void handleSkip()}
-            className="h-7 px-2.5 rounded-md text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors"
+            className="ae-press h-7 px-2.5 rounded-md text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           >
             跳过引导
           </button>
@@ -408,52 +589,73 @@ export const OnboardingView: React.FC = () => {
       <main className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex flex-col">
         <div
           key={step}
-          className="w-full max-w-[780px] mx-auto my-auto ae-animate-step"
+          style={
+            {
+              '--ae-enter-x': `${stepDirection * 16}px`,
+              '--ae-enter-y': '0px'
+            } as React.CSSProperties
+          }
+          className={`w-full max-w-[780px] mx-auto my-auto ae-enter transition-opacity duration-160 ${
+            finishingFill >= STEP_LABELS.length ? 'opacity-0' : 'opacity-100'
+          }`}
         >
           {/* STEP 0: 核心能力 */}
           {step === 0 && (
             <div className="space-y-8">
-              <div className="space-y-2">
-                <div className="text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400">
-                  01 / 04 · 核心能力
+              <div className="space-y-2.5">
+                <div className="text-[11.5px] font-medium tracking-wide text-zinc-500 dark:text-zinc-400">
+                  快闪 · 路演 · 小型展会
                 </div>
                 <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-zinc-900 dark:text-zinc-100">
-                  面向线下活动的客策一体工作台
+                  从 Brief 到报价，收束在一张工作台
                 </h1>
-                <p className="text-[13.5px] text-zinc-500 dark:text-zinc-400 leading-relaxed max-w-[640px]">
-                  围绕快闪空间、路演巡展与小型展会，把 Brief 拆解、策略创意到报价物料收束在同一工作流中。
-                </p>
               </div>
 
-              {/* Interactive 4-Stage Pipeline Strip */}
-              <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-white/80 dark:bg-[#17181B]/85 overflow-hidden">
-                <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-black/[0.07] dark:divide-white/[0.08]">
+              {/* Frameless Hairline 4-Stage Workflow Strip with Shared Sliding Top Indicator */}
+              <div>
+                <div
+                  ref={moduleStripRef}
+                  className="relative grid grid-cols-2 sm:grid-cols-4 border-t border-black/[0.08] dark:border-white/[0.09] divide-y sm:divide-y-0 sm:divide-x divide-black/[0.06] dark:divide-white/[0.07]"
+                >
+                  {moduleBar.ready && (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        transform: `translate3d(${moduleBar.left}px, 0, 0)`,
+                        width: `${moduleBar.width}px`,
+                        transition: hasMeasuredModuleBar.current
+                          ? 'transform var(--dur-move) var(--ease-move), width var(--dur-move) var(--ease-move)'
+                          : 'none'
+                      }}
+                      className="pointer-events-none absolute -top-px left-0 z-10 h-[2px] bg-[#225d4e] dark:bg-[#4ab394]"
+                    />
+                  )}
                   {CORE_MODULES.map((mod) => {
                     const Icon = mod.icon
                     const active = mod.id === activeModule.id
                     return (
                       <button
                         key={mod.id}
+                        ref={(el) => {
+                          moduleBtnRefs.current[mod.id] = el
+                        }}
                         type="button"
                         onClick={() => setSelectedModuleId(mod.id)}
-                        className={`p-4 text-left transition-colors relative ${
+                        className={`px-3.5 py-4 text-left transition-colors relative ${
                           active
-                            ? 'bg-[#225d4e]/[0.06] dark:bg-emerald-400/[0.08]'
-                            : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
+                            ? 'bg-[#225d4e]/[0.045] dark:bg-emerald-400/[0.06]'
+                            : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.025]'
                         }`}
                       >
-                        {active && (
-                          <span className="absolute top-0 left-0 right-0 h-[2px] bg-[#225d4e] dark:bg-[#4ab394]" />
-                        )}
                         <div className="flex items-center justify-between mb-2.5">
                           <Icon
                             className={`w-4 h-4 ${
                               active
                                 ? 'text-[#225d4e] dark:text-emerald-400'
-                                : 'text-zinc-400 dark:text-zinc-500'
+                                : 'text-zinc-500 dark:text-zinc-400'
                             }`}
                           />
-                          <span className="text-[10.5px] font-mono tabular-nums text-zinc-400">
+                          <span className="text-[10.5px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
                             {mod.index}
                           </span>
                         </div>
@@ -466,7 +668,7 @@ export const OnboardingView: React.FC = () => {
                         >
                           {mod.title}
                         </div>
-                        <div className="mt-0.5 text-[11.5px] text-zinc-400 truncate">
+                        <div className="mt-0.5 text-[11.5px] text-zinc-500 dark:text-zinc-400 truncate">
                           {mod.shortDesc}
                         </div>
                       </button>
@@ -475,7 +677,11 @@ export const OnboardingView: React.FC = () => {
                 </div>
 
                 {/* Selected Stage Concrete Detail */}
-                <div className="px-5 py-4 border-t border-black/[0.07] dark:border-white/[0.08] bg-[#F7F7F5]/65 dark:bg-[#141518]/75 space-y-3">
+                <div
+                  key={activeModule.id}
+                  style={{ '--ae-enter-x': '0px', '--ae-enter-y': '4px' } as React.CSSProperties}
+                  className="ae-enter px-1 py-4 border-t border-b border-black/[0.07] dark:border-white/[0.08] space-y-2.5"
+                >
                   <p className="text-[13px] text-zinc-700 dark:text-zinc-300 leading-relaxed">
                     {activeModule.summary}
                   </p>
@@ -490,8 +696,8 @@ export const OnboardingView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Foundational Context Pillars (Hairline 2-column, no card bloat) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2 border-t border-black/[0.07] dark:border-white/[0.08]">
+              {/* Foundational Context Pillars (<= 24 chars each) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
                 <div className="flex items-start gap-3">
                   <Building2 className="w-4 h-4 text-[#225d4e] dark:text-emerald-400 mt-0.5 shrink-0" />
                   <div className="space-y-1">
@@ -499,22 +705,20 @@ export const OnboardingView: React.FC = () => {
                       客户大脑
                     </div>
                     <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      沉淀品牌调性、决策人偏好与绝对红线。拆解 Brief 与构思策略时自动注入上下文，无需重复喂背景。
+                      沉淀调性、决策人偏好与红线，分析时自动带入。
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <div className="relative mt-0.5 shrink-0">
-                    <Bookmark className="w-4 h-4 text-[#225d4e] dark:text-emerald-400" />
-                  </div>
+                  <Bookmark className="w-4 h-4 text-[#225d4e] dark:text-emerald-400 mt-0.5 shrink-0" />
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
                       <span>灵感资产库与本地优先</span>
-                      <HardDrive className="w-3.5 h-3.5 text-zinc-400" />
+                      <HardDrive className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                     </div>
                     <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      收藏案例网页、截图与参考文档并关联项目分区；客户 Brief、方案与报价底价全部保存在本地目录。
+                      归档案例与文档，方案和报价全部留在本地。
                     </p>
                   </div>
                 </div>
@@ -526,9 +730,6 @@ export const OnboardingView: React.FC = () => {
           {step === 1 && (
             <div className="space-y-7">
               <div className="space-y-2">
-                <div className="text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400">
-                  02 / 04 · 使用指引
-                </div>
                 <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-900 dark:text-zinc-100">
                   三步上手日常工作流
                 </h2>
@@ -537,58 +738,49 @@ export const OnboardingView: React.FC = () => {
                 </p>
               </div>
 
+              {/* Interactive Mini Composer Playground */}
+              <MiniComposerPlayground />
+
               {/* 3-Step Hairline Guide List */}
               <div className="border-y border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.07]">
-                <div className="py-4 flex items-start gap-4">
-                  <span className="w-7 h-7 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#17181B] flex items-center justify-center text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400 shrink-0 mt-0.5">
+                <div className="py-3.5 flex items-start gap-4">
+                  <span className="w-6 h-6 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#17181B] flex items-center justify-center text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400 shrink-0 mt-0.5">
                     01
                   </span>
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="text-[13.5px] font-medium text-zinc-900 dark:text-zinc-100">
-                      直接粘贴客户 Brief 或拖入附件
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                      粘贴 Brief 或拖入附件
                     </div>
-                    <p className="text-[12.5px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      在首页 Agent 输入框粘贴微信需求或拖入 PDF / Word / PPT / 截图，系统会自动识别活动类型、建项并输出首轮拆解。也可输入快捷指令直接触发阶段任务：
+                    <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
+                      支持微信文本、PDF / Word / PPT / 截图，自动建项并拆解。
                     </p>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {['/brief 拆解需求', '/strategy 生成多套策略', '/execution 拆解报价物料'].map(
-                        (cmd) => (
-                          <code
-                            key={cmd}
-                            className="px-2 py-0.5 rounded bg-black/[0.045] dark:bg-white/[0.07] text-[11.5px] font-mono text-zinc-700 dark:text-zinc-300"
-                          >
-                            {cmd}
-                          </code>
-                        )
-                      )}
-                    </div>
                   </div>
                 </div>
 
-                <div className="py-4 flex items-start gap-4">
-                  <span className="w-7 h-7 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#17181B] flex items-center justify-center text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400 shrink-0 mt-0.5">
+                <div className="py-3.5 flex items-start gap-4">
+                  <span className="w-6 h-6 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#17181B] flex items-center justify-center text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400 shrink-0 mt-0.5">
                     02
                   </span>
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="text-[13.5px] font-medium text-zinc-900 dark:text-zinc-100">
-                      进入三阶段工作台深化与导出交付
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                      进入三阶段工作台深化导出
                     </div>
-                    <p className="text-[12.5px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      点击对话中的产物卡片进入对应阶段：逐项勾选确认追问、在思维导图点击任意节点局部扩写或替换低成本工艺、关联参考图到 PPT 页面，并一键导出客户可编辑的 <code className="font-mono text-zinc-700 dark:text-zinc-300">.pptx</code> 与 <code className="font-mono text-zinc-700 dark:text-zinc-300">.xlsx</code>。
+                    <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
+                      对齐追问、扩写导图、关联参考图，导出 <code className="font-mono text-zinc-700 dark:text-zinc-300">.pptx</code> 与 <code className="font-mono text-zinc-700 dark:text-zinc-300">.xlsx</code>。
                     </p>
                   </div>
                 </div>
 
-                <div className="py-4 flex items-start gap-4">
-                  <span className="w-7 h-7 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#17181B] flex items-center justify-center text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400 shrink-0 mt-0.5">
+                <div className="py-3.5 flex items-start gap-4">
+                  <span className="w-6 h-6 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#17181B] flex items-center justify-center text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400 shrink-0 mt-0.5">
                     03
                   </span>
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="text-[13.5px] font-medium text-zinc-900 dark:text-zinc-100">
-                      按 {modKey}I 唤出右侧协作者随时微调
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                      按 {modKey}I 唤出右侧协作者
                     </div>
-                    <p className="text-[12.5px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      在项目工作台内无需离开当前页面，随时唤出右侧 AI 协作者核查报价合理性、压降搭建预算、拟定回复客户的沟通话术或查看实时推演过程。
+                    <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
+                      不离当前页随时核价、压降预算或拟定客户回复话术。
                     </p>
                   </div>
                 </div>
@@ -596,7 +788,7 @@ export const OnboardingView: React.FC = () => {
 
               {/* Compact Keyboard Shortcuts Strip */}
               <div className="space-y-2.5">
-                <div className="text-[11.5px] font-medium text-zinc-400">常用快捷键</div>
+                <div className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">常用快捷键</div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-2 text-[12px]">
                   {[
                     { keys: `${modKey}0`, label: '返回 Agent 对话' },
@@ -642,9 +834,6 @@ export const OnboardingView: React.FC = () => {
           {step === 3 && (
             <div className="space-y-7 max-w-[660px] mx-auto">
               <div className="space-y-2">
-                <div className="text-[11px] font-mono tabular-nums text-[#225d4e] dark:text-emerald-400">
-                  04 / 04 · 准备就绪
-                </div>
                 <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-900 dark:text-zinc-100">
                   确认配置并进入工作台
                 </h2>
@@ -661,7 +850,7 @@ export const OnboardingView: React.FC = () => {
                     <ProviderLogo kind={primaryProvider} className="w-4 h-4 shrink-0" />
                     <span>{PROVIDER_DISPLAY_NAMES[primaryProvider]}</span>
                     {primaryProvider !== 'builtin-demo' && draft.routing.agent_chat?.modelOverride && (
-                      <span className="text-[11.5px] font-mono text-zinc-400 font-normal">
+                      <span className="text-[11.5px] font-mono text-zinc-500 dark:text-zinc-400 font-normal">
                         · {draft.routing.agent_chat.modelOverride}
                       </span>
                     )}
@@ -678,81 +867,98 @@ export const OnboardingView: React.FC = () => {
 
                 <div className="py-3.5 flex items-center justify-between gap-4">
                   <span className="text-[13px] text-zinc-500 dark:text-zinc-400">界面外观</span>
-                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.07]">
-                    {(
-                      [
-                        { key: 'system', label: '跟随系统', icon: <Monitor className="w-3.5 h-3.5" /> },
-                        { key: 'light', label: '浅色', icon: <Sun className="w-3.5 h-3.5" /> },
-                        { key: 'dark', label: '深色', icon: <Moon className="w-3.5 h-3.5" /> }
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.key}
-                        type="button"
-                        onClick={() => handleThemeChange(t.key)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] transition-colors ${
-                          draft.theme === t.key
-                            ? 'bg-white dark:bg-[#24262C] text-zinc-900 dark:text-zinc-100 font-medium'
-                            : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                        }`}
-                      >
-                        {t.icon}
-                        <span>{t.label}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    size="sm"
+                    semantics="radio"
+                    ariaLabel="界面外观"
+                    value={draft.theme}
+                    onChange={handleThemeChange}
+                    options={[
+                      { value: 'system', label: '跟随系统', icon: <Monitor className="w-3.5 h-3.5" /> },
+                      { value: 'light', label: '浅色', icon: <Sun className="w-3.5 h-3.5" /> },
+                      { value: 'dark', label: '深色', icon: <Moon className="w-3.5 h-3.5" /> }
+                    ]}
+                  />
                 </div>
               </div>
 
-              {/* Start Destination Choice */}
-              <div className="space-y-2.5">
+              {/* Start Destination Choice (Hairline Radio Rows — Zero Card Bloat) */}
+              <div className="space-y-2">
                 <div className="text-[12px] font-medium text-zinc-500 dark:text-zinc-400">
                   进入后首先打开
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div
+                  role="radiogroup"
+                  aria-label="进入后首先打开"
+                  className="border-y border-black/[0.08] dark:border-white/[0.09] divide-y divide-black/[0.06] dark:divide-white/[0.07]"
+                >
                   <button
                     type="button"
+                    role="radio"
+                    aria-checked={startDestination === 'agent'}
                     onClick={() => setStartDestination('agent')}
-                    className={`p-3.5 rounded-xl border text-left transition-colors ${
+                    className={`ae-press w-full py-3.5 px-3 flex items-center justify-between gap-4 text-left transition-colors ${
                       startDestination === 'agent'
-                        ? 'border-[#225d4e] dark:border-emerald-400/60 bg-[#225d4e]/[0.05] dark:bg-emerald-400/[0.08]'
-                        : 'border-black/[0.08] dark:border-white/[0.09] bg-white/75 dark:bg-[#17181B]/75 hover:border-black/[0.16] dark:hover:border-white/[0.18]'
+                        ? 'bg-[#225d4e]/[0.05] dark:bg-emerald-500/[0.07]'
+                        : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                        Agent 对话工作台
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`h-3.5 w-3.5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                          startDestination === 'agent'
+                            ? 'border-[#225d4e] dark:border-emerald-400'
+                            : 'border-zinc-400/70 dark:border-zinc-500'
+                        }`}
+                      >
+                        {startDestination === 'agent' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#225d4e] dark:bg-emerald-400 ae-check-pop" />
+                        )}
                       </span>
-                      {startDestination === 'agent' && (
-                        <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400" />
-                      )}
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                          Agent 对话工作台
+                        </div>
+                        <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                          直接粘贴 Brief、拖入文档或自由提问
+                        </p>
+                      </div>
                     </div>
-                    <p className="mt-1 text-[11.5px] text-zinc-500 dark:text-zinc-400">
-                      直接粘贴 Brief、拖入文档或自由提问
-                    </p>
                   </button>
 
                   {sampleProject && (
                     <button
                       type="button"
+                      role="radio"
+                      aria-checked={startDestination === 'sample-project'}
                       onClick={() => setStartDestination('sample-project')}
-                      className={`p-3.5 rounded-xl border text-left transition-colors ${
+                      className={`ae-press w-full py-3.5 px-3 flex items-center justify-between gap-4 text-left transition-colors ${
                         startDestination === 'sample-project'
-                          ? 'border-[#225d4e] dark:border-emerald-400/60 bg-[#225d4e]/[0.05] dark:bg-emerald-400/[0.08]'
-                          : 'border-black/[0.08] dark:border-white/[0.09] bg-white/75 dark:bg-[#17181B]/75 hover:border-black/[0.16] dark:hover:border-white/[0.18]'
+                          ? 'bg-[#225d4e]/[0.05] dark:bg-emerald-500/[0.07]'
+                          : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                          浏览内置示例项目
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`h-3.5 w-3.5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                            startDestination === 'sample-project'
+                              ? 'border-[#225d4e] dark:border-emerald-400'
+                              : 'border-zinc-400/70 dark:border-zinc-500'
+                          }`}
+                        >
+                          {startDestination === 'sample-project' && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#225d4e] dark:bg-emerald-400 ae-check-pop" />
+                          )}
                         </span>
-                        {startDestination === 'sample-project' && (
-                          <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400" />
-                        )}
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                            浏览内置示例项目
+                          </div>
+                          <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400 truncate">
+                            查看「{sampleProject.name}」完整全链路样例
+                          </p>
+                        </div>
                       </div>
-                      <p className="mt-1 text-[11.5px] text-zinc-500 dark:text-zinc-400 truncate">
-                        查看「{sampleProject.name}」完整全链路样例
-                      </p>
                     </button>
                   )}
                 </div>
@@ -762,34 +968,42 @@ export const OnboardingView: React.FC = () => {
         </div>
       </main>
 
-      {/* Fixed Bottom Action Bar (Strictly 1 Primary CTA) */}
+      {/* Fixed Bottom Action Bar (Indicator 2 of 2: Progress Pills + Single Primary CTA) */}
       <footer className="h-14 shrink-0 px-6 border-t border-black/[0.07] dark:border-white/[0.08] bg-white/85 dark:bg-[#141518]/92 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            {STEP_LABELS.map((label, idx) => (
+        <div
+          className={`flex items-center transition-all duration-200 ${
+            finishingFill >= STEP_LABELS.length ? 'gap-0' : 'gap-1.5'
+          }`}
+          aria-hidden="true"
+        >
+          {STEP_LABELS.map((label, idx) => {
+            const filledByFinish = idx < finishingFill
+            const isCurrent = idx === step && finishingFill === 0
+            const isDone = idx < step || filledByFinish
+            return (
               <span
                 key={label}
                 className={`h-1 rounded-full transition-all duration-200 ${
-                  idx === step
+                  filledByFinish
                     ? 'w-5 bg-[#225d4e] dark:bg-[#4ab394]'
-                    : idx < step
-                      ? 'w-2 bg-[#225d4e]/45 dark:bg-[#4ab394]/45'
-                      : 'w-2 bg-black/[0.12] dark:bg-white/[0.14]'
+                    : isCurrent
+                      ? 'w-5 bg-[#225d4e] dark:bg-[#4ab394]'
+                      : isDone
+                        ? 'w-2.5 bg-[#225d4e]/55 dark:bg-[#4ab394]/55'
+                        : 'w-2 bg-black/[0.12] dark:bg-white/[0.14]'
                 }`}
               />
-            ))}
-          </div>
-          <span className="text-[11.5px] font-mono tabular-nums text-zinc-400">
-            0{step + 1} / 0{STEP_LABELS.length}
-          </span>
+            )
+          })}
         </div>
 
         <div className="flex items-center gap-2">
           {step > 0 && (
             <button
               type="button"
-              onClick={() => setStep((s) => Math.max(0, s - 1))}
-              className="h-8 px-3 rounded-lg text-[12.5px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1.5 transition-colors"
+              disabled={isCompleting}
+              onClick={() => goToStep(step - 1)}
+              className="ae-press h-8 px-3 rounded-lg text-[12.5px] text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1.5 disabled:opacity-45"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>上一步</span>
@@ -799,8 +1013,8 @@ export const OnboardingView: React.FC = () => {
           {step < STEP_LABELS.length - 1 ? (
             <button
               type="button"
-              onClick={() => setStep((s) => Math.min(STEP_LABELS.length - 1, s + 1))}
-              className="h-8 px-4 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors"
+              onClick={() => goToStep(step + 1)}
+              className="ae-btn-primary h-8 px-4 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5"
             >
               <span>下一步</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -810,7 +1024,7 @@ export const OnboardingView: React.FC = () => {
               type="button"
               disabled={isCompleting}
               onClick={() => void handleFinish()}
-              className="h-8 px-4 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              className="ae-btn-primary h-8 px-4 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <span>开始使用</span>
               <ArrowRight className="w-3.5 h-3.5" />

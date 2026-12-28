@@ -4,9 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   ChevronDown,
-  ChevronUp,
   FileUp,
-  Loader2,
   Lock,
   Maximize2,
   Plus,
@@ -22,10 +20,12 @@ import {
   reconcileProjectFromQuestion
 } from '@shared/briefSync'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
-import type { AlignmentQuestion, EventType, Project } from '@shared/types'
+import type { AlignmentQuestion, Project } from '@shared/types'
 import { OverflowMenu } from '../../components/ui/OverflowMenu'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { ProjectParamsDrawer } from '../projects/ProjectParamsDrawer'
 import { AlignmentCardDeck } from './AlignmentCardDeck'
 
 interface BriefViewProps {
@@ -107,7 +107,9 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
   const pendingCount = questions.length - handledCount
 
   const isThisProjectRunning = Boolean(
-    isAgentRunning && (!activeRunMeta || activeRunMeta.projectId === project.id)
+    isAgentRunning &&
+      activeRunMeta?.projectId === project.id &&
+      activeRunMeta?.capability === 'brief_decode'
   )
   const canDecode = rawDraft.trim().length > 0 || project.brief.attachments.length > 0
 
@@ -321,16 +323,22 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
       onDrop={(e) => void handleDropFiles(e)}
     >
       {isDraggingFile && (
-        <div className="absolute inset-4 z-30 rounded-xl border border-dashed border-[#225d4e] bg-white/92 dark:bg-[#17181B]/95 flex flex-col items-center justify-center text-[#225d4e] dark:text-emerald-300 pointer-events-none">
+        <div className="ae-view-enter absolute inset-4 z-30 rounded-2xl border border-dashed border-[#225d4e] dark:border-emerald-400 bg-white/92 dark:bg-[#17181B]/95 backdrop-blur-sm flex flex-col items-center justify-center text-[#225d4e] dark:text-emerald-300 pointer-events-none">
+          <span className="absolute top-3 left-3 w-3 h-3 border-t-2 border-l-2 border-[#225d4e]/55 dark:border-emerald-400/55 rounded-tl-sm" />
+          <span className="absolute top-3 right-3 w-3 h-3 border-t-2 border-r-2 border-[#225d4e]/55 dark:border-emerald-400/55 rounded-tr-sm" />
+          <span className="absolute bottom-3 left-3 w-3 h-3 border-b-2 border-l-2 border-[#225d4e]/55 dark:border-emerald-400/55 rounded-bl-sm" />
+          <span className="absolute bottom-3 right-3 w-3 h-3 border-b-2 border-r-2 border-[#225d4e]/55 dark:border-emerald-400/55 rounded-br-sm" />
           <FileUp className="w-6 h-6 mb-2" />
           <div className="text-[13.5px] font-medium">松开导入 Brief 文件</div>
+          <div className="mt-1 text-[11.5px] text-zinc-500 dark:text-zinc-400">PDF · Word · PPT · Excel · 截图</div>
         </div>
       )}
 
       {!decoded ? (
         /* ==================== UNDECODED: Single Quiet Centered Intake ==================== */
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 flex flex-col items-center justify-center">
-          <div className="w-full max-w-[660px] py-10 space-y-5">
+        <div className="relative flex-1 min-h-0 overflow-y-auto px-6 flex flex-col items-center justify-center">
+          <div className="absolute inset-0 ae-atelier-grid pointer-events-none" />
+          <div className="relative z-10 w-full max-w-[660px] py-10 space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-[12.5px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                 <span className="font-medium text-zinc-800 dark:text-zinc-100">
@@ -345,7 +353,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 <button
                   type="button"
                   onClick={() => setDrawerMode('params')}
-                  className="h-7 px-2 rounded-md text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1"
+                  className="ae-press h-7 px-2 rounded-md text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   参数
@@ -365,7 +373,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
             </div>
 
             {/* Unified Hairline Intake Surface */}
-            <div className="rounded-xl border border-black/[0.1] dark:border-white/[0.11] bg-white dark:bg-[#17181B] overflow-hidden">
+            <div className="ae-composer rounded-2xl border border-black/[0.1] dark:border-white/[0.11] bg-white dark:bg-[#17181B] focus-within:border-[#225d4e] dark:focus-within:border-emerald-500/75 overflow-hidden">
               <div className="px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12.5px] text-zinc-500 dark:text-zinc-400">
                   拖入 PDF / Word / PPT / 截图，或在下方粘贴 Brief 文本
@@ -373,7 +381,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 <button
                   type="button"
                   onClick={() => void handleImportFile()}
-                  className="h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-700 dark:text-zinc-200 hover:border-[#225d4e]/50 inline-flex items-center gap-1.5 transition-colors"
+                  className="ae-press ae-btn-secondary h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#1C1E24] text-[12px] text-zinc-700 dark:text-zinc-200 hover:border-[#225d4e]/50 inline-flex items-center gap-1.5"
                 >
                   <FileUp className="w-3.5 h-3.5" />
                   选择文件
@@ -385,7 +393,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                   {project.brief.attachments.map((att) => (
                     <span
                       key={att.id}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12px] text-zinc-700 dark:text-zinc-200"
+                      className="ae-chip-in inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-zinc-50 dark:bg-white/[0.04] text-[12px] text-zinc-700 dark:text-zinc-200"
                     >
                       <span className="text-[10px] font-mono uppercase text-[#225d4e] dark:text-emerald-300">
                         {att.ext || 'FILE'}
@@ -394,7 +402,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                       <button
                         type="button"
                         onClick={() => void handleRemoveAttachment(att.id, att.name)}
-                        className="text-zinc-400 hover:text-rose-500"
+                        className="ae-press text-zinc-500 dark:text-zinc-400 hover:text-rose-500"
                         aria-label="移除附件"
                       >
                         <X className="w-3 h-3" />
@@ -427,13 +435,9 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 type="button"
                 onClick={() => void handleDecode()}
                 disabled={isAgentRunning || !canDecode}
-                className="h-9 px-4 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-40 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+                className="ae-btn-primary h-9 px-4 rounded-lg disabled:opacity-40 text-[13px] font-medium inline-flex items-center gap-1.5"
               >
-                {isThisProjectRunning ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
+                <Sparkles className="w-3.5 h-3.5" />
                 <span>{isThisProjectRunning ? '正在拆解…' : '智能拆解 Brief'}</span>
               </button>
             </div>
@@ -442,63 +446,36 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
       ) : (
         /* ==================== DECODED: Fixed Sub-toolbar (1 Primary CTA) + Local Scroll ==================== */
         <>
-          <div className="h-11 shrink-0 px-5 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/80 dark:bg-[#141518] flex items-center justify-between gap-3">
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] text-[12px]">
-              <button
-                type="button"
-                onClick={() => setActiveTab('alignment')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                  activeTab === 'alignment'
-                    ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                }`}
-              >
-                <span>对齐追问</span>
-                <span className="text-[11px] tabular-nums opacity-65">
-                  {handledCount}/{questions.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('decoded')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                  activeTab === 'decoded'
-                    ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                }`}
-              >
-                <span>需求要点</span>
-                {decoded.missingGaps.length > 0 && (
-                  <span className="text-[11px] tabular-nums text-rose-600 dark:text-rose-400">
-                    {decoded.missingGaps.length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('source')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                  activeTab === 'source'
-                    ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                }`}
-              >
-                <span>原始 Brief</span>
-                {project.brief.attachments.length > 0 && (
-                  <span className="text-[11px] tabular-nums opacity-65">
-                    {project.brief.attachments.length}
-                  </span>
-                )}
-              </button>
-            </div>
+          <div className="h-11 shrink-0 px-5 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/85 dark:bg-[#141518] backdrop-blur-sm flex items-center justify-between gap-3">
+            <SegmentedControl
+              ariaLabel="Brief 阶段视图"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                {
+                  value: 'alignment',
+                  label: '对齐追问',
+                  count: `${handledCount}/${questions.length}`
+                },
+                {
+                  value: 'decoded',
+                  label: '需求要点',
+                  count: decoded.missingGaps.length > 0 ? decoded.missingGaps.length : undefined,
+                  countTone: 'danger'
+                },
+                {
+                  value: 'source',
+                  label: '原始 Brief',
+                  count: project.brief.attachments.length > 0 ? project.brief.attachments.length : undefined
+                }
+              ]}
+            />
 
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setDrawerMode('params')}
-                className="h-7 px-2 rounded-md text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1.5 tabular-nums transition-colors"
+                className="ae-press h-7 px-2 rounded-md text-[12px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1.5 tabular-nums"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">
@@ -544,7 +521,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 type="button"
                 disabled={isAgentRunning}
                 onClick={() => void handleLockAndGenerate(true)}
-                className="h-7 px-3 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] disabled:opacity-45 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                className="ae-btn-primary h-7 px-3 rounded-lg disabled:opacity-45 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>锁定并生成策略</span>
@@ -567,7 +544,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
             <div className="max-w-[960px] mx-auto space-y-6">
               {/* Hairline Core Summary Strip (Zero Card Shadow) */}
               <div className="pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400">
+                <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500 dark:text-zinc-400">
                   <span>核心命题</span>
                   {pendingCount > 0 && !project.brief.isAligned && (
                     <span className="text-amber-600 dark:text-amber-400 tabular-nums">
@@ -580,6 +557,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                 </p>
               </div>
 
+              <div key={activeTab} className="ae-view-enter">
               {activeTab === 'alignment' && (
                 <div className="space-y-5">
                   <AlignmentCardDeck
@@ -591,15 +569,15 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                     onRemoveQuestion={handleRemoveQuestion}
                   />
 
-                  {/* Collapsible Hairline Private Notes */}
+                  {/* Smooth Collapsible Hairline Private Notes */}
                   <div className="pt-3 border-t border-black/[0.07] dark:border-white/[0.08]">
                     <button
                       type="button"
                       onClick={() => setShowPrivateNotes((v) => !v)}
-                      className="w-full flex items-center justify-between text-[12.5px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
+                      className="ae-press w-full flex items-center justify-between text-[12.5px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
                     >
                       <span className="inline-flex items-center gap-1.5 font-medium">
-                        <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                        <Lock className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                         <span>AE 私下补充上下文</span>
                         {privateDraft.trim() && !showPrivateNotes && (
                           <span className="text-[11px] text-[#225d4e] dark:text-emerald-300">
@@ -607,22 +585,24 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                           </span>
                         )}
                       </span>
-                      {showPrivateNotes ? (
-                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                      )}
-                    </button>
-                    {showPrivateNotes && (
-                      <textarea
-                        rows={3}
-                        value={privateDraft}
-                        onChange={(e) => setPrivateDraft(e.target.value)}
-                        onBlur={() => void commitBriefText()}
-                        placeholder="甲方口头底价、老板偏爱风格、不想撞车的竞品玩法…"
-                        className="mt-2.5 w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] text-[12.5px] text-zinc-800 dark:text-zinc-100 outline-none focus:border-[#225d4e] leading-relaxed"
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          showPrivateNotes ? 'rotate-180' : ''
+                        }`}
                       />
-                    )}
+                    </button>
+                    <div className="ae-collapse" data-open={showPrivateNotes ? 'true' : 'false'}>
+                      <div>
+                        <textarea
+                          rows={3}
+                          value={privateDraft}
+                          onChange={(e) => setPrivateDraft(e.target.value)}
+                          onBlur={() => void commitBriefText()}
+                          placeholder="甲方口头底价、老板偏爱风格、不想撞车的竞品玩法…"
+                          className="mt-2.5 w-full px-3 py-2 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] text-[12.5px] text-zinc-800 dark:text-zinc-100 outline-none focus:border-[#225d4e] leading-relaxed"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -633,7 +613,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                     <div className="pb-5 border-b border-black/[0.07] dark:border-white/[0.08] grid grid-cols-1 md:grid-cols-2 gap-5 text-[13px]">
                       {decoded.audienceProfile && (
                         <div className="space-y-1">
-                          <div className="text-[11.5px] font-medium text-zinc-400">核心受众</div>
+                          <div className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">核心受众</div>
                           <p className="text-zinc-700 dark:text-zinc-200 leading-relaxed">
                             {decoded.audienceProfile}
                           </p>
@@ -641,7 +621,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                       )}
                       {decoded.coreSellingPoints.length > 0 && (
                         <div className="space-y-1.5">
-                          <div className="text-[11.5px] font-medium text-zinc-400">核心卖点</div>
+                          <div className="text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">核心卖点</div>
                           <div className="flex flex-wrap gap-1.5">
                             {decoded.coreSellingPoints.map((sp, i) => (
                               <span
@@ -705,7 +685,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                             <button
                               type="button"
                               onClick={() => void handleRemoveAttachment(att.id, att.name)}
-                              className="text-zinc-400 hover:text-rose-500"
+                              className="text-zinc-500 dark:text-zinc-400 hover:text-rose-500"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -713,7 +693,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[12px] text-zinc-400">暂无附件，可直接拖入窗口导入</p>
+                      <p className="text-[12px] text-zinc-500 dark:text-zinc-400">暂无附件，可直接拖入窗口导入</p>
                     )}
                   </div>
 
@@ -741,116 +721,36 @@ export const BriefView: React.FC<BriefViewProps> = ({ project }) => {
                   </div>
                 </div>
               )}
+              </div>
             </div>
           </div>
         </>
       )}
 
-      {/* Progressive Disclosure: Parameters & Domain Risks Drawer */}
+      {/* Progressive Disclosure: Shared Parameters Drawer & Domain Risks Drawer */}
+      <ProjectParamsDrawer
+        open={drawerMode === 'params'}
+        project={project}
+        onClose={() => setDrawerMode(null)}
+      />
+
       <SlideOverDrawer
-        open={drawerMode !== null}
-        title={drawerMode === 'params' ? '项目基础参数' : `${preset.shortLabel} · 前置排雷`}
+        open={drawerMode === 'risks'}
+        title={`${preset.shortLabel} · 前置排雷`}
         widthClass="w-[420px]"
         onClose={() => setDrawerMode(null)}
       >
-        {drawerMode === 'params' ? (
-          <div className="space-y-4 text-[12.5px]">
-            <label className="block space-y-1">
-              <span className="text-[11.5px] text-zinc-500">活动类型</span>
-              <select
-                value={project.eventType}
-                onChange={(e) =>
-                  void updateProject({ ...project, eventType: e.target.value as EventType })
-                }
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
-              >
-                <option value="popup">快闪 Pop-up</option>
-                <option value="roadshow">路演巡展</option>
-                <option value="booth">小型展会</option>
-              </select>
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-[11.5px] text-zinc-500">城市 / 商圈</span>
-                <input
-                  value={project.city}
-                  onChange={(e) => void updateProject({ ...project, city: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11.5px] text-zinc-500">场地面积 (㎡)</span>
-                <input
-                  type="number"
-                  value={project.venueAreaSqm}
-                  onChange={(e) =>
-                    void updateProject({ ...project, venueAreaSqm: Number(e.target.value) || 0 })
-                  }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums focus:border-[#225d4e]"
-                />
-              </label>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[11.5px] text-zinc-500">场地类型</span>
-              <input
-                value={project.venueType}
-                onChange={(e) => void updateProject({ ...project, venueType: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none focus:border-[#225d4e]"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-[11.5px] text-zinc-500">预算下限 (¥)</span>
-                <input
-                  type="number"
-                  step={10000}
-                  value={project.budgetMin}
-                  onChange={(e) =>
-                    void updateProject({ ...project, budgetMin: Number(e.target.value) || 0 })
-                  }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums focus:border-[#225d4e]"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11.5px] text-zinc-500">预算上限 (¥)</span>
-                <input
-                  type="number"
-                  step={10000}
-                  value={project.budgetMax}
-                  onChange={(e) =>
-                    void updateProject({ ...project, budgetMax: Number(e.target.value) || 0 })
-                  }
-                  className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums focus:border-[#225d4e]"
-                />
-              </label>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[11.5px] text-zinc-500">目标开展日</span>
-              <input
-                type="date"
-                value={project.targetDate}
-                onChange={(e) => void updateProject({ ...project, targetDate: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50 dark:bg-[#141518] outline-none tabular-nums focus:border-[#225d4e]"
-              />
-            </label>
-          </div>
-        ) : drawerMode === 'risks' ? (
-          <ul className="space-y-3 text-[13px] text-zinc-700 dark:text-zinc-200 leading-relaxed">
-            {preset.criticalRisks.map((risk) => (
-              <li
-                key={risk}
-                className="flex items-start gap-2.5 pb-3 border-b border-black/[0.06] dark:border-white/[0.07] last:border-0"
-              >
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span>{risk}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        <ul className="space-y-3 text-[13px] text-zinc-700 dark:text-zinc-200 leading-relaxed">
+          {preset.criticalRisks.map((risk) => (
+            <li
+              key={risk}
+              className="flex items-start gap-2.5 pb-3 border-b border-black/[0.06] dark:border-white/[0.07] last:border-0"
+            >
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>{risk}</span>
+            </li>
+          ))}
+        </ul>
       </SlideOverDrawer>
     </div>
   )
@@ -863,7 +763,10 @@ const LiveStatusBar: React.FC<{
 }> = ({ text, onExpand, onCancel }) => (
   <div className="flex items-center justify-between gap-3 text-[12px] text-zinc-600 dark:text-zinc-300">
     <div className="flex items-center gap-2 min-w-0">
-      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#225d4e] dark:text-emerald-400 shrink-0" />
+      <span className="relative flex w-3 h-3 items-center justify-center shrink-0">
+        <span className="absolute inset-0 rounded-full bg-[#225d4e]/50 dark:bg-emerald-400/50 ae-pulse-ring" />
+        <span className="w-1.5 h-1.5 rounded-full bg-[#225d4e] dark:bg-emerald-400" />
+      </span>
       <span className="truncate">{text}</span>
     </div>
     <div className="flex items-center gap-2.5 shrink-0">
@@ -871,7 +774,7 @@ const LiveStatusBar: React.FC<{
         <button
           type="button"
           onClick={onExpand}
-          className="inline-flex items-center gap-1 text-[11.5px] text-[#225d4e] dark:text-emerald-300 hover:underline"
+          className="ae-press inline-flex items-center gap-1 text-[11.5px] text-[#225d4e] dark:text-emerald-300 hover:underline"
         >
           <Maximize2 className="w-3 h-3" />
           展开进度
@@ -880,7 +783,7 @@ const LiveStatusBar: React.FC<{
       <button
         type="button"
         onClick={onCancel}
-        className="inline-flex items-center gap-1 text-[11.5px] text-zinc-400 hover:text-rose-500"
+        className="ae-press inline-flex items-center gap-1 text-[11.5px] text-zinc-500 dark:text-zinc-400 hover:text-rose-500"
       >
         <Square className="w-2.5 h-2.5 fill-current" />
         中止
@@ -909,10 +812,10 @@ const HairlineListSection: React.FC<{
     <section className="space-y-2.5">
       <div className="flex items-center justify-between pb-1.5 border-b border-black/[0.07] dark:border-white/[0.08]">
         <h3 className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
-        <span className="text-[11px] tabular-nums text-zinc-400">{items.length}</span>
+        <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">{items.length}</span>
       </div>
       {items.length === 0 ? (
-        <p className="text-[12px] text-zinc-400">暂无</p>
+        <p className="text-[12px] text-zinc-500 dark:text-zinc-400">暂无</p>
       ) : (
         <ul className="space-y-2 text-[13px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
           {items.map((item, idx) => (
@@ -924,7 +827,7 @@ const HairlineListSection: React.FC<{
                   <button
                     type="button"
                     onClick={() => onItemAction(item)}
-                    className="inline-flex items-center gap-0.5 text-[11.5px] text-[#225d4e] dark:text-emerald-300 hover:underline"
+                    className="ae-press inline-flex items-center gap-0.5 text-[11.5px] text-[#225d4e] dark:text-emerald-300 hover:underline"
                   >
                     <Plus className="w-3 h-3" />
                     {actionLabel}

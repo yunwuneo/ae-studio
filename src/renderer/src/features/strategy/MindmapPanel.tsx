@@ -16,7 +16,6 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  Loader2,
   Plus,
   Sparkles,
   Trash2,
@@ -86,10 +85,10 @@ const StrategyMindNode: React.FC<NodeProps<Node<CustomNodeData>>> = ({ data }) =
 
   return (
     <div
-      className={`w-[260px] rounded-xl border px-3.5 py-2.5 transition-colors ${style.bg} ${
+      className={`w-[260px] rounded-xl border px-3.5 py-2.5 transition-all duration-150 ease-out hover:-translate-y-[1.5px] ${style.bg} ${
         isSelected
-          ? 'ring-1 ring-[#225d4e] dark:ring-emerald-400 border-[#225d4e]'
-          : `${style.border} hover:border-[#225d4e]/50`
+          ? 'ring-2 ring-[#225d4e]/30 dark:ring-emerald-400/35 border-[#225d4e] dark:border-emerald-400 shadow-[0_4px_14px_rgba(34,93,78,0.12)]'
+          : `${style.border} hover:border-[#225d4e]/55 hover:shadow-[0_3px_10px_rgba(0,0,0,0.05)]`
       } ${!item.adopted ? 'opacity-45 border-dashed' : ''}`}
     >
       {!isRoot && (
@@ -164,6 +163,7 @@ function computeTreeLayout(
   allItems: MindmapNodeItem[],
   collapsedIds: Set<string>,
   selectedId: string | null,
+  isRefiningSelectedNode: boolean,
   onToggleCollapse: (id: string) => void
 ): { nodes: Array<Node<CustomNodeData>>; edges: Edge[] } {
   if (allItems.length === 0) return { nodes: [], edges: [] }
@@ -218,13 +218,20 @@ function computeTreeLayout(
   const visibleIdSet = new Set(visibleItems.map((i) => i.id))
   const edges: Edge[] = visibleItems
     .filter((i) => i.parentId && visibleIdSet.has(i.parentId))
-    .map((i) => ({
-      id: `edge-${i.parentId}-${i.id}`,
-      source: i.parentId!,
-      target: i.id,
-      type: 'smoothstep',
-      style: { stroke: '#a1a1aa', strokeWidth: 1.25 }
-    }))
+    .map((i) => {
+      const touchesSelected =
+        Boolean(selectedId) && (i.id === selectedId || i.parentId === selectedId)
+      return {
+        id: `edge-${i.parentId}-${i.id}`,
+        source: i.parentId!,
+        target: i.id,
+        type: 'smoothstep',
+        className: touchesSelected && isRefiningSelectedNode ? 'ae-edge-active' : undefined,
+        style: touchesSelected
+          ? { stroke: 'var(--ae-edge-selected)', strokeWidth: 1.75 }
+          : { stroke: '#a1a1aa', strokeWidth: 1.25 }
+      }
+    })
 
   return {
     nodes: visibleItems.map((item) => ({
@@ -249,18 +256,28 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
     setSelectedMindmapNodeId,
     updateProject,
     runAgentTask,
-    isAgentRunning
+    isAgentRunning,
+    activeRunMeta
   } = useWorkspaceStore()
 
   const [aiInstruction, setAiInstruction] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
+  const [refiningTarget, setRefiningTarget] = useState<{
+    projectId: string
+    nodeId: string
+  } | null>(null)
   const flowInstanceRef = useRef<ReactFlowInstance<Node<CustomNodeData>, Edge> | null>(null)
 
   useEffect(() => {
     setCollapsedIds(new Set())
     setInspectorOpen(false)
+    setRefiningTarget(null)
   }, [project.id])
+
+  useEffect(() => {
+    if (!isAgentRunning) setRefiningTarget(null)
+  }, [isAgentRunning])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -273,6 +290,15 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
     project.mindmap.nodes.find((n) => n.id === selectedMindmapNodeId) ||
     project.mindmap.nodes[0] ||
     null
+
+  const isRefiningSelectedNode = Boolean(
+    isAgentRunning &&
+      activeRunMeta?.projectId === project.id &&
+      activeRunMeta?.capability === 'creative_refine' &&
+      selectedNode?.id &&
+      refiningTarget?.projectId === project.id &&
+      refiningTarget?.nodeId === selectedNode.id
+  )
 
   const collapsibleBranchIds = useMemo(() => {
     const parentCounts = new Map<string, number>()
@@ -302,9 +328,10 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
         project.mindmap.nodes,
         collapsedIds,
         selectedNode?.id ?? null,
+        isRefiningSelectedNode,
         toggleCollapseNode
       ),
-    [project.mindmap.nodes, collapsedIds, selectedNode?.id]
+    [project.mindmap.nodes, collapsedIds, selectedNode?.id, isRefiningSelectedNode]
   )
 
   const patchNode = (nodeId: string, patch: Partial<MindmapNodeItem>): void => {
@@ -362,18 +389,25 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
     const text = (customPrompt ?? aiInstruction).trim()
     if (!text) return
     if (!customPrompt) setAiInstruction('')
+    const targetId = selectedNode.id
+    const targetProjectId = project.id
+    setRefiningTarget({ projectId: targetProjectId, nodeId: targetId })
     void runAgentTask({
-      projectId: project.id,
+      projectId: targetProjectId,
       capability: 'creative_refine',
-      targetNodeId: selectedNode.id,
+      targetNodeId: targetId,
       instruction: text,
       expandChildren
+    }).finally(() => {
+      setRefiningTarget((cur) =>
+        cur && cur.projectId === targetProjectId && cur.nodeId === targetId ? null : cur
+      )
     })
   }
 
   if (project.mindmap.nodes.length === 0) {
     return (
-      <div className="h-full flex items-center justify-center text-[13px] text-zinc-400">
+      <div className="h-full flex items-center justify-center text-[13px] text-zinc-500 dark:text-zinc-400">
         先生成策略方向后自动构建思维导图
       </div>
     )
@@ -448,9 +482,21 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
         </ReactFlow>
       </div>
 
-      {/* Progressive Disclosure: Inspector opens on node click */}
-      {inspectorOpen && selectedNode && (
-        <aside className="w-[320px] shrink-0 border-l border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#17181B] flex flex-col overflow-hidden">
+      {/* Progressive Disclosure: Smooth Sliding Node Inspector */}
+      <div
+        aria-hidden={!(inspectorOpen && selectedNode)}
+        inert={!(inspectorOpen && selectedNode)}
+        style={{
+          transition: 'width 230ms var(--ease-spring), opacity 180ms ease'
+        }}
+        className={`shrink-0 h-full overflow-hidden ${
+          inspectorOpen && selectedNode
+            ? 'w-[320px] opacity-100'
+            : 'w-0 opacity-0 pointer-events-none'
+        }`}
+      >
+        {selectedNode && (
+          <aside className="w-[320px] h-full border-l border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#17181B] flex flex-col overflow-hidden">
           <div className="h-11 px-4 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
             <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
               节点详情
@@ -469,7 +515,7 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
                   type="button"
                   onClick={handleDeleteNode}
                   title="删除节点"
-                  className="p-1.5 rounded-md hover:bg-rose-500/10 text-zinc-400 hover:text-rose-500"
+                  className="p-1.5 rounded-md hover:bg-rose-500/10 text-zinc-500 dark:text-zinc-400 hover:text-rose-500"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -478,7 +524,7 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
                 type="button"
                 onClick={() => setInspectorOpen(false)}
                 title="关闭"
-                className="p-1.5 rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-zinc-400"
+                className="p-1.5 rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-zinc-500 dark:text-zinc-400"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -488,7 +534,7 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             <div className="space-y-3 text-[12.5px]">
               <label className="block space-y-1">
-                <span className="text-[11px] text-zinc-400">标题</span>
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">标题</span>
                 <input
                   value={selectedNode.title}
                   onChange={(e) => patchNode(selectedNode.id, { title: e.target.value })}
@@ -497,7 +543,7 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
               </label>
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-zinc-400">工艺与玩法说明</span>
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">工艺与玩法说明</span>
                 <textarea
                   rows={4}
                   value={selectedNode.detail}
@@ -508,7 +554,7 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-zinc-400">类别</span>
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">类别</span>
                   <select
                     value={selectedNode.category}
                     onChange={(e) =>
@@ -528,7 +574,7 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
                   </select>
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-zinc-400">标签</span>
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">标签</span>
                   <input
                     value={selectedNode.costTag || ''}
                     onChange={(e) => patchNode(selectedNode.id, { costTag: e.target.value })}
@@ -597,15 +643,16 @@ export const MindmapPanel: React.FC<MindmapPanelProps> = ({ project }) => {
                   type="button"
                   disabled={isAgentRunning || !aiInstruction.trim()}
                   onClick={() => handleRefineNode()}
-                  className="px-2.5 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] hover:border-[#225d4e] text-[12px] text-zinc-700 dark:text-zinc-200 disabled:opacity-40"
+                  className="ae-press px-2.5 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] hover:border-[#225d4e] text-[12px] text-zinc-700 dark:text-zinc-200 disabled:opacity-40"
                 >
-                  {isAgentRunning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '执行'}
+                  {refiningTarget ? '执行中…' : '执行'}
                 </button>
               </div>
             </div>
           </div>
-        </aside>
-      )}
+          </aside>
+        )}
+      </div>
     </div>
   )
 }

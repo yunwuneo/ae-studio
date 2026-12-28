@@ -1,5 +1,5 @@
-import React from 'react'
-import { Copy } from 'lucide-react'
+import React, { useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type { ClientProfile, Project } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
@@ -11,6 +11,7 @@ interface OutlinePanelProps {
 
 export const OutlinePanel: React.FC<OutlinePanelProps> = ({ project, client }) => {
   const { notify } = useWorkspaceStore()
+  const [copied, setCopied] = useState(false)
   const preset = EVENT_DOMAIN_PRESETS[project.eventType]
 
   const buildText = (): string => {
@@ -41,6 +42,8 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ project, client }) =
 
   const handleCopy = async (): Promise<void> => {
     await navigator.clipboard.writeText(buildText())
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1800)
     notify('已复制方案大纲', 'success')
   }
 
@@ -64,10 +67,14 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ project, client }) =
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] hover:border-[#225d4e]/50 text-[12px] text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
+            className="ae-press ae-btn-secondary h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#17181B] hover:border-[#225d4e]/50 text-[12px] text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
           >
-            <Copy className="w-3.5 h-3.5" />
-            复制全文
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400 ae-check-pop" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            <span>{copied ? '已复制' : '复制全文'}</span>
           </button>
         </div>
 

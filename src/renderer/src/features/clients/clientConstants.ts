@@ -12,19 +12,25 @@ import type {
 export const CLIENT_DIVIDER = 'border-black/[0.07] dark:border-white/[0.08]'
 
 export const CLIENT_INPUT =
-  'rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50/80 dark:bg-[#141518] px-3 py-1.5 text-[12.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 outline-none focus:border-[#225d4e] dark:focus:border-emerald-500/70 transition-colors'
+  'rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50/80 dark:bg-[#141518] px-3 py-1.5 text-[12.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none focus:border-[#225d4e] dark:focus:border-emerald-500/70 transition-colors'
+
+export const CLIENT_INPUT_QUIET =
+  'rounded-lg border border-transparent bg-transparent px-2.5 py-1.5 text-[12.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none hover:border-black/[0.08] dark:hover:border-white/[0.1] hover:bg-black/[0.02] dark:hover:bg-white/[0.03] focus:border-[#225d4e] dark:focus:border-emerald-500/70 focus:bg-white dark:focus:bg-[#17181B] transition-colors'
 
 export const CLIENT_TEXTAREA =
-  'rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50/80 dark:bg-[#141518] px-3 py-2 text-[12.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 outline-none focus:border-[#225d4e] dark:focus:border-emerald-500/70 leading-relaxed transition-colors'
+  'rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-zinc-50/80 dark:bg-[#141518] px-3 py-2 text-[12.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none focus:border-[#225d4e] dark:focus:border-emerald-500/70 leading-relaxed transition-colors'
+
+export const CLIENT_TEXTAREA_QUIET =
+  'rounded-lg border border-transparent bg-transparent px-2.5 py-1.5 text-[12.5px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none hover:border-black/[0.08] dark:hover:border-white/[0.1] hover:bg-black/[0.02] dark:hover:bg-white/[0.03] focus:border-[#225d4e] dark:focus:border-emerald-500/70 focus:bg-white dark:focus:bg-[#17181B] leading-relaxed transition-colors'
 
 export const CLIENT_BTN_SECONDARY =
-  'inline-flex items-center gap-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#1A1C21] hover:bg-black/[0.03] dark:hover:bg-white/[0.06] px-2.5 py-1.5 text-[12px] text-zinc-700 dark:text-zinc-200 transition-colors disabled:opacity-40'
+  'ae-press ae-btn-secondary inline-flex items-center gap-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#1A1C21] hover:bg-black/[0.03] dark:hover:bg-white/[0.06] px-2.5 py-1.5 text-[12px] text-zinc-700 dark:text-zinc-200 disabled:opacity-40'
 
 export const CLIENT_BTN_GHOST =
-  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors disabled:opacity-40'
+  'ae-press inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] disabled:opacity-40'
 
 export const CLIENT_BTN_PRIMARY =
-  'inline-flex items-center gap-1.5 rounded-lg bg-[#225d4e] hover:bg-[#1b4b3e] px-3 py-1.5 text-[12px] font-medium text-white transition-colors disabled:opacity-40'
+  'ae-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium disabled:opacity-40 disabled:pointer-events-none'
 
 export const COOPERATION_STATUS_META: Record<
   ClientCooperationStatus,
@@ -50,9 +56,9 @@ export const COOPERATION_STATUS_META: Record<
   },
   paused: {
     label: '暂缓',
-    dotClass: 'bg-zinc-300 dark:bg-zinc-600',
+    dotClass: 'bg-zinc-400 dark:bg-zinc-500',
     badgeClass:
-      'border-black/[0.07] bg-transparent text-zinc-400 dark:border-white/[0.08] dark:text-zinc-500'
+      'border-black/[0.07] bg-transparent text-zinc-500 dark:border-white/[0.08] dark:text-zinc-400'
   }
 }
 
@@ -267,4 +273,42 @@ export function formatShortTime(iso?: string): string {
   const hm = dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
   if (sameDay) return hm
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${hm}`
+}
+
+export function deriveClientRelationshipLabel(
+  client: ClientProfile,
+  clientProjects: Project[]
+): string {
+  const oursDates = client.pastCases
+    .filter((c) => c.ownership === 'ours' && Boolean(c.date?.trim()))
+    .map((c) => c.date.trim().slice(0, 7))
+    .sort()
+  const latestCaseMonth = oursDates[oursDates.length - 1]
+
+  const projectTimestamps = clientProjects
+    .map((p) => ({ ms: new Date(p.updatedAt).getTime(), iso: p.updatedAt }))
+    .filter((x) => Number.isFinite(x.ms))
+    .sort((a, b) => b.ms - a.ms)
+  const latestProject = projectTimestamps[0]
+
+  const nowMs = Date.now()
+  if (latestProject && nowMs - latestProject.ms <= 30 * 86400000) {
+    return '近期推进'
+  }
+
+  if (latestCaseMonth) {
+    return `上次合作 ${latestCaseMonth}`
+  }
+
+  if (latestProject) {
+    return `上次合作 ${latestProject.iso.slice(0, 7)}`
+  }
+
+  const updatedMs = new Date(client.updatedAt).getTime()
+  if (Number.isFinite(updatedMs)) {
+    const days = Math.max(0, Math.floor((nowMs - updatedMs) / 86400000))
+    return days === 0 ? '档案更新于今日' : `档案更新 ${days} 天前`
+  }
+
+  return '档案已建立'
 }

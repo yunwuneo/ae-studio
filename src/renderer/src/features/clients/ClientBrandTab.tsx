@@ -1,24 +1,27 @@
 import React, { useState } from 'react'
-import { ArrowRight, ExternalLink, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, Check, ExternalLink, Plus, Trash2 } from 'lucide-react'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type {
-  BrandColorSwatch,
   ClientChannel,
   ClientCooperationStatus,
   ClientProfile,
   EventType,
   Project
 } from '@shared/types'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { TickMeter } from '../../components/ui/TickMeter'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { formatWanRange, getProjectProgress } from '../projects/projectProgress'
 import {
   BRAND_TIER_PRESETS,
   CLIENT_BTN_GHOST,
   CLIENT_DIVIDER,
-  CLIENT_INPUT,
-  CLIENT_TEXTAREA,
+  CLIENT_INPUT_QUIET,
+  CLIENT_TEXTAREA_QUIET,
   COOPERATION_STATUS_META
 } from './clientConstants'
 import { ClientChipEditor } from './ClientChipEditor'
+import { SwatchRibbon } from './SwatchRibbon'
 
 interface Props {
   draft: ClientProfile
@@ -38,10 +41,7 @@ export const ClientBrandTab: React.FC<Props> = ({
   onUpdate,
   onOpenNewProject
 }) => {
-  const { selectProject } = useWorkspaceStore()
-  const [newColorHex, setNewColorHex] = useState('#225D4E')
-  const [newColorName, setNewColorName] = useState('')
-  const [newColorUsage, setNewColorUsage] = useState('')
+  const { selectProject, notify } = useWorkspaceStore()
 
   const [newChPlatform, setNewChPlatform] = useState('小红书')
   const [newChHandle, setNewChHandle] = useState('')
@@ -53,21 +53,6 @@ export const ClientBrandTab: React.FC<Props> = ({
       ? draft.preferredEventTypes.filter((t) => t !== type)
       : [...draft.preferredEventTypes, type]
     onUpdate({ preferredEventTypes: next }, true)
-  }
-
-  const handleAddColor = (): void => {
-    const hex = newColorHex.trim()
-    const name = newColorName.trim() || hex.toUpperCase()
-    if (!hex) return
-    const swatch: BrandColorSwatch = {
-      id: `col-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      name,
-      hex: hex.startsWith('#') ? hex.toUpperCase() : `#${hex.toUpperCase()}`,
-      usage: newColorUsage.trim()
-    }
-    onUpdate({ brandColors: [...draft.brandColors, swatch] }, true)
-    setNewColorName('')
-    setNewColorUsage('')
   }
 
   const handleAddChannel = (): void => {
@@ -92,12 +77,12 @@ export const ClientBrandTab: React.FC<Props> = ({
           <section className="space-y-4">
             <SectionHeader title="基础身份与商业定位" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2.5">
               <Field label="客户 / 品牌名称">
                 <input
                   value={draft.name}
                   onChange={(e) => onUpdate({ name: e.target.value })}
-                  className={`${CLIENT_INPUT} w-full font-medium`}
+                  className={`${CLIENT_INPUT_QUIET} w-[calc(100%+1.25rem)] font-medium text-[13.5px] -mx-2.5`}
                 />
               </Field>
               <Field label="英文名 / 简称">
@@ -105,14 +90,14 @@ export const ClientBrandTab: React.FC<Props> = ({
                   value={draft.englishName}
                   onChange={(e) => onUpdate({ englishName: e.target.value })}
                   placeholder="例如：SONGJIAN"
-                  className={`${CLIENT_INPUT} w-full`}
+                  className={`${CLIENT_INPUT_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
                 />
               </Field>
               <Field label="所属行业">
                 <input
                   value={draft.industry}
                   onChange={(e) => onUpdate({ industry: e.target.value })}
-                  className={`${CLIENT_INPUT} w-full`}
+                  className={`${CLIENT_INPUT_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
                 />
               </Field>
               <Field label="品牌定位 / 价位带">
@@ -121,7 +106,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                   value={draft.brandTier}
                   onChange={(e) => onUpdate({ brandTier: e.target.value })}
                   placeholder="例如：轻奢设计师品牌（客单价 ¥500–¥1200）"
-                  className={`${CLIENT_INPUT} w-full`}
+                  className={`${CLIENT_INPUT_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
                 />
                 <datalist id="ae-client-tier-list">
                   {BRAND_TIER_PRESETS.map((tier) => (
@@ -132,28 +117,20 @@ export const ClientBrandTab: React.FC<Props> = ({
             </div>
 
             <Field label="合作状态">
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] text-[12px]">
-                {(['active', 'pitching', 'prospect', 'paused'] as ClientCooperationStatus[]).map(
-                  (status) => {
-                    const meta = COOPERATION_STATUS_META[status]
-                    const active = draft.cooperationStatus === status
-                    return (
-                      <button
-                        key={status}
-                        type="button"
-                        onClick={() => onUpdate({ cooperationStatus: status }, true)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md transition-colors ${
-                          active
-                            ? 'bg-white dark:bg-[#23252B] text-zinc-900 dark:text-zinc-100 font-medium'
-                            : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                        }`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />
-                        <span>{meta.label}</span>
-                      </button>
-                    )
-                  }
-                )}
+              <div>
+                <SegmentedControl<ClientCooperationStatus>
+                  semantics="radio"
+                  ariaLabel="合作状态"
+                  value={draft.cooperationStatus}
+                  onChange={(status) => onUpdate({ cooperationStatus: status }, true)}
+                  options={(['active', 'pitching', 'prospect', 'paused'] as const).map(
+                    (status) => ({
+                      value: status,
+                      label: COOPERATION_STATUS_META[status].label,
+                      dotClass: COOPERATION_STATUS_META[status].dotClass
+                    })
+                  )}
+                />
               </div>
             </Field>
 
@@ -163,7 +140,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                 value={draft.positioning}
                 onChange={(e) => onUpdate({ positioning: e.target.value })}
                 placeholder="提炼品牌核心故事、区别于竞品的独特气质与线下体验目标…"
-                className={`${CLIENT_TEXTAREA} w-full`}
+                className={`${CLIENT_TEXTAREA_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
               />
             </Field>
 
@@ -176,8 +153,8 @@ export const ClientBrandTab: React.FC<Props> = ({
             </Field>
           </section>
 
-          {/* Section 2: Brand DNA, Visuals & VI Swatches */}
-          <section className={`pt-7 border-t ${CLIENT_DIVIDER} space-y-4`}>
+          {/* Section 2: Brand DNA, Visuals & VI Swatch Ribbon */}
+          <section className={`pt-7 border-t ${CLIENT_DIVIDER} space-y-5`}>
             <SectionHeader title="品牌调性与视觉 DNA" />
 
             <Field label="品牌调性关键词">
@@ -199,126 +176,12 @@ export const ClientBrandTab: React.FC<Props> = ({
               />
             </Field>
 
-            {/* Brand VI Color Swatches */}
-            <Field label="品牌 VI 标准色板">
-              <div className="space-y-2.5">
-                {draft.brandColors.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {draft.brandColors.map((sw, idx) => (
-                      <div
-                        key={sw.id}
-                        className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg border ${CLIENT_DIVIDER} bg-white dark:bg-[#17181B]`}
-                      >
-                        <label className="relative w-7 h-7 rounded-md border border-black/[0.12] dark:border-white/[0.15] shrink-0 cursor-pointer overflow-hidden">
-                          <span
-                            className="block w-full h-full"
-                            style={{ backgroundColor: sw.hex }}
-                          />
-                          <input
-                            type="color"
-                            value={/^#[0-9a-fA-F]{6}$/.test(sw.hex) ? sw.hex : '#225d4e'}
-                            onChange={(e) => {
-                              const next = [...draft.brandColors]
-                              next[idx] = { ...sw, hex: e.target.value.toUpperCase() }
-                              onUpdate({ brandColors: next })
-                            }}
-                            className="sr-only"
-                          />
-                        </label>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <input
-                              value={sw.name}
-                              onChange={(e) => {
-                                const next = [...draft.brandColors]
-                                next[idx] = { ...sw, name: e.target.value }
-                                onUpdate({ brandColors: next })
-                              }}
-                              className="bg-transparent text-[12.5px] font-medium text-zinc-900 dark:text-zinc-100 outline-none w-24 truncate"
-                              placeholder="色名"
-                            />
-                            <input
-                              value={sw.hex}
-                              onChange={(e) => {
-                                const next = [...draft.brandColors]
-                                next[idx] = { ...sw, hex: e.target.value.toUpperCase() }
-                                onUpdate({ brandColors: next })
-                              }}
-                              className="bg-transparent text-[11px] font-mono tabular-nums text-zinc-400 outline-none w-20"
-                            />
-                          </div>
-                          <input
-                            value={sw.usage}
-                            onChange={(e) => {
-                              const next = [...draft.brandColors]
-                              next[idx] = { ...sw, usage: e.target.value }
-                              onUpdate({ brandColors: next })
-                            }}
-                            placeholder="用途（主色 / 辅色 / 点缀）"
-                            className="w-full bg-transparent text-[11px] text-zinc-500 dark:text-zinc-400 outline-none truncate"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdate(
-                              {
-                                brandColors: draft.brandColors.filter((c) => c.id !== sw.id)
-                              },
-                              true
-                            )
-                          }
-                          aria-label={`删除颜色 ${sw.name}`}
-                          className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-rose-500 transition-opacity shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="relative w-7 h-7 rounded-md border border-black/[0.14] dark:border-white/[0.16] shrink-0 cursor-pointer overflow-hidden">
-                    <span
-                      className="block w-full h-full"
-                      style={{ backgroundColor: newColorHex }}
-                    />
-                    <input
-                      type="color"
-                      value={newColorHex}
-                      onChange={(e) => setNewColorHex(e.target.value.toUpperCase())}
-                      className="sr-only"
-                    />
-                  </label>
-                  <input
-                    value={newColorName}
-                    onChange={(e) => setNewColorName(e.target.value)}
-                    placeholder="色名（如：松木绿）"
-                    className={`${CLIENT_INPUT} h-7 py-0 w-32 text-[12px]`}
-                  />
-                  <input
-                    value={newColorUsage}
-                    onChange={(e) => setNewColorUsage(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        handleAddColor()
-                      }
-                    }}
-                    placeholder="用途说明（可选）"
-                    className={`${CLIENT_INPUT} h-7 py-0 flex-1 min-w-[120px] text-[12px]`}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddColor}
-                    className="h-7 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 inline-flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    添加色板
-                  </button>
-                </div>
-              </div>
+            <Field label="品牌 VI 标准色带">
+              <SwatchRibbon
+                swatches={draft.brandColors}
+                onChange={(brandColors) => onUpdate({ brandColors }, true)}
+                onCopyHex={(hex) => notify(`已复制色值 ${hex}`, 'success')}
+              />
             </Field>
 
             <Field label="核心目标客群">
@@ -327,7 +190,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                 value={draft.targetAudience}
                 onChange={(e) => onUpdate({ targetAudience: e.target.value })}
                 placeholder="年龄段、城市层级、消费习惯、社媒内容偏好…"
-                className={`${CLIENT_TEXTAREA} w-full`}
+                className={`${CLIENT_TEXTAREA_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
               />
             </Field>
           </section>
@@ -342,7 +205,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                 value={draft.approvalFlow}
                 onChange={(e) => onUpdate({ approvalFlow: e.target.value })}
                 placeholder="例如：市场总监初审 → 老板终审 → 提前14天寄送材质色板确认；付款账期 50%+50%…"
-                className={`${CLIENT_TEXTAREA} w-full`}
+                className={`${CLIENT_TEXTAREA_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
               />
             </Field>
 
@@ -352,7 +215,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                 value={draft.notes}
                 onChange={(e) => onUpdate({ notes: e.target.value })}
                 placeholder="沟通禁忌、比稿节奏、甲方内部政治关系、长期合作经验…"
-                className={`${CLIENT_TEXTAREA} w-full`}
+                className={`${CLIENT_TEXTAREA_QUIET} w-[calc(100%+1.25rem)] -mx-2.5`}
               />
             </Field>
           </section>
@@ -372,14 +235,21 @@ export const ClientBrandTab: React.FC<Props> = ({
                     <button
                       key={type}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => toggleEventType(type)}
-                      className={`px-2.5 py-1 rounded-md border text-[12px] transition-colors ${
+                      className={`ae-press inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[12px] ${
                         active
                           ? 'border-[#225d4e]/40 bg-[#225d4e]/[0.09] text-[#225d4e] dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-300 font-medium'
                           : 'border-black/[0.08] dark:border-white/[0.1] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
                       }`}
                     >
-                      {EVENT_DOMAIN_PRESETS[type].shortLabel}
+                      {active && (
+                        <Check
+                          className="w-3 h-3 shrink-0 ae-check-pop"
+                          strokeWidth={2.5}
+                        />
+                      )}
+                      <span>{EVENT_DOMAIN_PRESETS[type].shortLabel}</span>
                     </button>
                   )
                 })}
@@ -391,7 +261,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                 value={draft.typicalBudgetRange}
                 onChange={(e) => onUpdate({ typicalBudgetRange: e.target.value })}
                 placeholder="例如：25–45 万（不含场租）"
-                className={`${CLIENT_INPUT} w-full tabular-nums`}
+                className={`${CLIENT_INPUT_QUIET} w-[calc(100%+1.25rem)] tabular-nums -mx-2.5`}
               />
             </Field>
 
@@ -421,10 +291,12 @@ export const ClientBrandTab: React.FC<Props> = ({
                 {draft.channels.map((ch) => (
                   <div
                     key={ch.id}
-                    className="group py-2 flex items-center justify-between gap-2 text-[12px]"
+                    className="ae-row group py-2 flex items-center justify-between gap-2 text-[12px]"
                   >
                     <div className="min-w-0 flex items-center gap-2">
-                      <span className="text-zinc-400 shrink-0 w-16 truncate">{ch.platform}</span>
+                      <span className="text-zinc-500 dark:text-zinc-400 shrink-0 w-16 truncate">
+                        {ch.platform}
+                      </span>
                       <span className="text-zinc-800 dark:text-zinc-200 truncate">{ch.handle}</span>
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
@@ -433,7 +305,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                           type="button"
                           onClick={() => void window.aeStudio.openExternal(ch.url)}
                           title="打开链接"
-                          className="p-1 text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300"
+                          className="ae-press p-1 text-zinc-500 dark:text-zinc-400 hover:text-[#225d4e] dark:hover:text-emerald-300"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </button>
@@ -447,7 +319,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                           )
                         }
                         aria-label={`移除 ${ch.platform}`}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-rose-500 transition-opacity"
+                        className="ae-press ae-reveal p-1 text-zinc-400 hover:text-rose-500"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -464,7 +336,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                   value={newChPlatform}
                   onChange={(e) => setNewChPlatform(e.target.value)}
                   placeholder="平台"
-                  className={`${CLIENT_INPUT} h-7 py-0 px-2 text-[12px]`}
+                  className={`${CLIENT_INPUT_QUIET} h-7 py-0 px-2 text-[12px] border-black/[0.08] dark:border-white/[0.1]`}
                 />
                 <datalist id="ae-channel-presets">
                   {CHANNEL_PLATFORM_PRESETS.map((p) => (
@@ -475,7 +347,7 @@ export const ClientBrandTab: React.FC<Props> = ({
                   value={newChHandle}
                   onChange={(e) => setNewChHandle(e.target.value)}
                   placeholder="账号名 / 域名"
-                  className={`${CLIENT_INPUT} h-7 py-0 px-2 text-[12px]`}
+                  className={`${CLIENT_INPUT_QUIET} h-7 py-0 px-2 text-[12px] border-black/[0.08] dark:border-white/[0.1]`}
                 />
               </div>
               <div className="flex items-center gap-1.5">
@@ -489,13 +361,13 @@ export const ClientBrandTab: React.FC<Props> = ({
                     }
                   }}
                   placeholder="链接（可选，https://…）"
-                  className={`${CLIENT_INPUT} h-7 py-0 px-2 text-[12px] flex-1`}
+                  className={`${CLIENT_INPUT_QUIET} h-7 py-0 px-2 text-[12px] flex-1 border-black/[0.08] dark:border-white/[0.1]`}
                 />
                 <button
                   type="button"
                   disabled={!newChHandle.trim() && !newChUrl.trim()}
                   onClick={handleAddChannel}
-                  className="h-7 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-35 shrink-0"
+                  className="ae-press h-7 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-35 shrink-0"
                 >
                   添加
                 </button>
@@ -503,7 +375,7 @@ export const ClientBrandTab: React.FC<Props> = ({
             </div>
           </section>
 
-          {/* Linked Projects Quick Strip */}
+          {/* Linked Projects Quick Strip (with TickMeter) */}
           <section className={`pt-6 border-t ${CLIENT_DIVIDER} space-y-2.5`}>
             <div className="flex items-center justify-between">
               <SectionHeader title={`关联项目 (${projects.length})`} />
@@ -518,28 +390,35 @@ export const ClientBrandTab: React.FC<Props> = ({
             </div>
 
             {projects.length === 0 ? (
-              <p className="text-[12px] text-zinc-400">暂无关联活动项目</p>
+              <p className="text-[12px] text-zinc-500 dark:text-zinc-400">暂无关联活动项目</p>
             ) : (
               <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07] border-t border-black/[0.06] dark:border-white/[0.07]">
-                {projects.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => selectProject(p.id)}
-                    className="group w-full py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-zinc-800 dark:text-zinc-200 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate">
-                        {p.name}
+                {projects.map((p) => {
+                  const progress = getProjectProgress(p)
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => selectProject(p.id)}
+                      className="ae-row group w-full py-2.5 px-2 flex items-center justify-between gap-2 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-[12.5px] font-medium text-zinc-800 dark:text-zinc-200 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 truncate">
+                          {p.name}
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          <TickMeter
+                            steps={progress.tickSteps}
+                            activeIndex={progress.activeIndex}
+                            size="xs"
+                          />
+                          <span>{formatWanRange(p.budgetMin, p.budgetMax)}</span>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-zinc-400 tabular-nums mt-0.5">
-                        {EVENT_DOMAIN_PRESETS[p.eventType].shortLabel} · ¥
-                        {(p.budgetMin / 10000).toFixed(0)}–{(p.budgetMax / 10000).toFixed(0)}万
-                      </div>
-                    </div>
-                    <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 shrink-0" />
-                  </button>
-                ))}
+                      <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-[#225d4e] dark:group-hover:text-emerald-300 shrink-0 transition-colors" />
+                    </button>
+                  )
+                })}
               </div>
             )}
           </section>
@@ -556,7 +435,7 @@ const SectionHeader: React.FC<{ title: string }> = ({ title }) => (
 )
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div className="space-y-1.5">
+  <div className="space-y-1">
     <label className="block text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
       {label}
     </label>

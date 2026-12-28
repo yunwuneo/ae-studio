@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Plus, RefreshCw, Search } from 'lucide-react'
+import { Check, ChevronDown, Plus, RefreshCw, Search } from 'lucide-react'
 import { PROVIDER_MODEL_CATALOG } from '@shared/presets'
 import type { AIProviderKind, ProviderModelOption, ReasoningEffort } from '@shared/types'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { ProviderLogo } from './ProviderLogo'
+import { shortcut } from './shortcut'
+import { usePresence } from './usePresence'
 
 export { ProviderLogo }
 
@@ -123,13 +125,15 @@ interface ModelSwitcherProps {
 }
 
 export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false }) => {
-  const { settings, detections, setActiveAgentModel, refreshDetections, setNavSection } =
+  const { platform, settings, detections, setActiveAgentModel, refreshDetections, setNavSection } =
     useWorkspaceStore()
 
   const [open, setOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [refreshSpinNonce, setRefreshSpinNonce] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
   const [pos, setPos] = useState<PopoverPos | null>(null)
+  const { mounted: popoverMounted, visible: popoverVisible } = usePresence(open, 150)
 
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -339,8 +343,12 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
       setOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.isComposing) return
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         setOpen(false)
+        triggerRef.current?.focus({ preventScroll: true })
         return
       }
       if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key) && browseAvailable) {
@@ -348,6 +356,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
         const opt = filteredBrowseModels[idx]
         if (opt) {
           e.preventDefault()
+          e.stopPropagation()
           handleSelectModel(browseProvider, opt)
         }
       }
@@ -355,12 +364,12 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
     const onRelayout = (): void => computePosition()
 
     window.addEventListener('mousedown', onMouseDown)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('resize', onRelayout)
     window.addEventListener('scroll', onRelayout, true)
     return () => {
       window.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('resize', onRelayout)
       window.removeEventListener('scroll', onRelayout, true)
     }
@@ -381,6 +390,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
 
   const handleRefresh = async (): Promise<void> => {
     if (refreshing) return
+    setRefreshSpinNonce((n) => n + 1)
     setRefreshing(true)
     try {
       await refreshDetections()
@@ -395,6 +405,8 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
     return words.length > 1 ? words.slice(-1)[0] : label
   }, [effortTargetModel?.label, browseCatalog.shortLabel])
 
+  const browseIdx = Math.max(0, SWITCHABLE_PROVIDERS.indexOf(browseProvider))
+
   return (
     <>
       {/* Clean Single-Row T3 Code–Style Trigger: [Logo] Model  Level */}
@@ -405,9 +417,9 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
         aria-expanded={open}
         aria-haspopup="dialog"
         title={`${activeCatalog.shortLabel} · ${triggerModelLabel}${activeEffort ? ` · ${EFFORT_LABELS[activeEffort]}` : ''}`}
-        className={`h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap shrink-0 transition-colors ${
+        className={`ae-press h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap shrink-0 ${
           open
-            ? 'bg-black/[0.06] dark:bg-white/[0.09] text-zinc-900 dark:text-zinc-100'
+            ? 'bg-black/[0.065] dark:bg-white/[0.1] text-zinc-900 dark:text-zinc-100'
             : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.045] dark:hover:bg-white/[0.07]'
         }`}
       >
@@ -416,32 +428,58 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
           {triggerModelLabel}
         </span>
         {activeEffort && (
-          <span className="text-[12px] text-zinc-400 dark:text-zinc-400 shrink-0">
+          <span className="text-[11.5px] text-zinc-500 dark:text-zinc-400 shrink-0">
             {EFFORT_LABELS[activeEffort]}
           </span>
         )}
+        <ChevronDown
+          className={`w-3 h-3 text-zinc-500 dark:text-zinc-400 shrink-0 transition-transform duration-200 ${
+            open ? 'rotate-180 text-zinc-600 dark:text-zinc-300' : ''
+          }`}
+        />
       </button>
 
       {/* T3 Code–Style 3-Column Portal Popover: Provider Rail | Model List | Thinking Level */}
-      {open &&
+      {popoverMounted &&
         pos &&
         createPortal(
           <div
             ref={panelRef}
+            data-model-switcher={open ? '' : undefined}
             role="dialog"
             aria-label="选择提供商、模型与思考强度"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
               left: pos.left,
               width: pos.width,
               height: pos.height,
-              ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom })
+              ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }),
+              transition: 'transform 175ms var(--ease-out-expo), opacity 140ms ease'
             }}
-            className="z-[80] flex rounded-xl border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#191B1F] text-zinc-900 dark:text-zinc-100 shadow-sm overflow-hidden"
+            className={`z-[80] flex rounded-xl border border-black/[0.1] dark:border-white/[0.12] bg-white/98 dark:bg-[#191B1F]/98 backdrop-blur-md text-zinc-900 dark:text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.09)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.48)] overflow-hidden ${
+              pos.top !== undefined ? 'origin-top-right' : 'origin-bottom-right'
+            } ${
+              popoverVisible
+                ? 'opacity-100 scale-100 translate-y-0'
+                : pos.top !== undefined
+                  ? 'opacity-0 scale-[0.97] -translate-y-1.5 pointer-events-none'
+                  : 'opacity-0 scale-[0.97] translate-y-1.5 pointer-events-none'
+            }`}
           >
             {/* Column 1: Left Provider Icon Rail */}
             <div className="w-[46px] shrink-0 border-r border-black/[0.07] dark:border-white/[0.08] bg-zinc-50/70 dark:bg-[#141518] flex flex-col justify-between py-2">
-              <div className="flex flex-col items-center gap-1 overflow-y-auto px-1">
+              <div className="relative flex flex-col items-center gap-1 overflow-y-auto px-1">
+                {/* Gliding active provider rail indicator */}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    transform: `translate3d(0, ${browseIdx * 36 + 6}px, 0)`,
+                    transition: 'transform 220ms var(--ease-spring)'
+                  }}
+                  className="pointer-events-none absolute right-0 top-0 w-[2.5px] h-5 rounded-full bg-[#225d4e] dark:bg-emerald-400"
+                />
                 {SWITCHABLE_PROVIDERS.map((kind) => {
                   const meta = PROVIDER_MODEL_CATALOG[kind]
                   const det = detections.find((d) => d.kind === kind)
@@ -454,7 +492,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                       type="button"
                       onClick={() => setBrowseProvider(kind)}
                       title={available ? meta.shortLabel : `${meta.shortLabel}（不可用）`}
-                      className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                      className={`ae-press relative w-8 h-8 rounded-lg flex items-center justify-center ${
                         selected
                           ? 'bg-black/[0.07] dark:bg-white/[0.1] text-zinc-900 dark:text-zinc-50'
                           : available
@@ -472,9 +510,6 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                           {badge}
                         </span>
                       )}
-                      {selected && (
-                        <span className="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#225d4e] dark:bg-emerald-400" />
-                      )}
                     </button>
                   )
                 })}
@@ -486,9 +521,12 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                   disabled={refreshing}
                   onClick={() => void handleRefresh()}
                   title="重新探测本机模型"
-                  className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.045] dark:hover:bg-white/[0.06] disabled:opacity-40"
+                  className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.045] dark:hover:bg-white/[0.06] disabled:opacity-40"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                  <RefreshCw
+                    key={refreshSpinNonce}
+                    className={`w-3.5 h-3.5 ${refreshSpinNonce > 0 ? 'ae-spin-once' : ''}`}
+                  />
                 </button>
                 <button
                   type="button"
@@ -497,7 +535,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                     setNavSection('settings')
                   }}
                   title="通道与 API 设置"
-                  className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
+                  className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -507,16 +545,16 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
             {/* Column 2: Middle Searchable Model List */}
             <div className="flex-1 min-w-0 flex flex-col border-r border-black/[0.07] dark:border-white/[0.08]">
               <div className="h-10 shrink-0 px-3 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center gap-2">
-                <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <Search className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
                 <input
                   ref={searchRef}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={`搜索 ${browseCatalog.shortLabel} 模型…`}
-                  className="flex-1 min-w-0 bg-transparent text-[12.5px] outline-none placeholder:text-zinc-400"
+                  className="flex-1 min-w-0 bg-transparent text-[12.5px] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400"
                 />
                 {browseDet?.modelSource && browseDet.modelSource !== 'builtin' && (
-                  <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                  <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 shrink-0">
                     {browseDet.modelSource === 'live' ? '实时' : 'json'}
                   </span>
                 )}
@@ -532,7 +570,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                         不可用
                       </span>
                     </div>
-                    <p className="text-[11.5px] text-zinc-400 leading-relaxed">
+                    <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
                       {browseDet?.statusMessage || '本机未检测到该 Agent 或未配置 API Key'}
                     </p>
                     <button
@@ -556,7 +594,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                           key={opt.id}
                           type="button"
                           onClick={() => handleSelectModel(browseProvider, opt)}
-                          className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[12.5px] transition-colors ${
+                          className={`ae-press w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[12.5px] ${
                             isSelected
                               ? 'bg-black/[0.065] dark:bg-white/[0.1] text-zinc-900 dark:text-zinc-50 font-medium'
                               : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
@@ -569,12 +607,12 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                             />
                             <span className="truncate">{opt.label}</span>
                             {isSelected && (
-                              <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400 shrink-0" />
+                              <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400 shrink-0 ae-check-pop" />
                             )}
                           </span>
                           {idx < 8 && (
-                            <span className="text-[10.5px] font-mono tabular-nums text-zinc-400 shrink-0">
-                              ⌘{idx + 1}
+                            <span className="text-[10.5px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                              {shortcut(platform, String(idx + 1))}
                             </span>
                           )}
                         </button>
@@ -605,7 +643,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
 
             {/* Column 3: Right Independent Thinking Level Column */}
             <div className="w-[152px] shrink-0 flex flex-col">
-              <div className="h-10 shrink-0 px-3 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-1 text-[11.5px] text-zinc-400">
+              <div className="h-10 shrink-0 px-3 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-1 text-[11.5px] text-zinc-500 dark:text-zinc-400">
                 <span className="truncate">思考强度</span>
                 {browseAvailable && (
                   <span className="truncate text-zinc-500 dark:text-zinc-300 font-medium max-w-[68px]">
@@ -616,11 +654,11 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
 
               <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
                 {!browseAvailable ? (
-                  <div className="h-full flex items-center justify-center px-2 text-center text-[11.5px] text-zinc-400">
+                  <div className="h-full flex items-center justify-center px-2 text-center text-[11.5px] text-zinc-500 dark:text-zinc-400">
                     不可用
                   </div>
                 ) : rightEfforts.length === 0 ? (
-                  <div className="h-full flex items-center justify-center px-2 text-center text-[11.5px] text-zinc-400">
+                  <div className="h-full flex items-center justify-center px-2 text-center text-[11.5px] text-zinc-500 dark:text-zinc-400">
                     无独立档位
                   </div>
                 ) : (
@@ -632,7 +670,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                         key={effort}
                         type="button"
                         onClick={() => handleSelectEffort(effort)}
-                        className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-[12.5px] transition-colors ${
+                        className={`ae-press w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-[12.5px] ${
                           isSelected
                             ? 'bg-black/[0.06] dark:bg-white/[0.09] text-zinc-900 dark:text-zinc-50 font-medium'
                             : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
@@ -640,7 +678,7 @@ export const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ compact = false })
                       >
                         <span>{EFFORT_LABELS[effort]}</span>
                         {isSelected && (
-                          <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400 shrink-0" />
+                          <Check className="w-3.5 h-3.5 text-[#225d4e] dark:text-emerald-400 shrink-0 ae-check-pop" />
                         )}
                       </button>
                     )

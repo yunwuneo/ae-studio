@@ -52,14 +52,14 @@ export const ClientChipEditor: React.FC<ChipEditorProps> = ({
         {values.map((val, idx) => (
           <span
             key={`${val}-${idx}`}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] ${pillClass}`}
+            className={`ae-chip-in inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] ${pillClass}`}
           >
             <span>{val}</span>
             <button
               type="button"
               onClick={() => remove(idx)}
               aria-label={`移除 ${val}`}
-              className="opacity-60 hover:opacity-100 transition-opacity"
+              className="ae-press opacity-60 hover:opacity-100 transition-opacity"
             >
               <X className="w-3 h-3" />
             </button>
@@ -102,13 +102,13 @@ export const ClientChipEditor: React.FC<ChipEditorProps> = ({
 
       {unusedSuggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 text-[11px]">
-          <span className="text-zinc-400 mr-0.5">常用：</span>
+          <span className="text-zinc-500 dark:text-zinc-400 mr-0.5">常用：</span>
           {unusedSuggestions.slice(0, 6).map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => onChange([...values, s])}
-              className="px-1.5 py-0.5 rounded border border-dashed border-black/[0.1] dark:border-white/[0.12] text-zinc-500 dark:text-zinc-400 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors"
+              className="ae-press px-1.5 py-0.5 rounded border border-dashed border-black/[0.1] dark:border-white/[0.12] text-zinc-500 dark:text-zinc-400 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors"
             >
               + {s}
             </button>
@@ -125,6 +125,7 @@ interface BulletListEditorProps {
   placeholder?: string
   addLabel?: string
   accent?: 'neutral' | 'emerald' | 'amber'
+  numbered?: boolean
 }
 
 export const ClientBulletListEditor: React.FC<BulletListEditorProps> = ({
@@ -132,7 +133,8 @@ export const ClientBulletListEditor: React.FC<BulletListEditorProps> = ({
   onChange,
   placeholder = '输入一条内容后按回车…',
   addLabel = '添加',
-  accent = 'neutral'
+  accent = 'neutral',
+  numbered = false
 }) => {
   const [draftLine, setDraftLine] = useState('')
 
@@ -155,8 +157,21 @@ export const ClientBulletListEditor: React.FC<BulletListEditorProps> = ({
       {values.length > 0 && (
         <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07] border-t border-black/[0.06] dark:border-white/[0.07]">
           {values.map((item, idx) => (
-            <div key={idx} className="group py-1.5 flex items-start gap-2">
-              <span className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${dotColor}`} />
+            <div
+              key={idx}
+              className={`group flex items-start gap-2.5 ${
+                numbered
+                  ? 'py-2.5 pl-3 border-l-2 border-amber-500/80 dark:border-amber-400/75 hover:bg-black/[0.015] dark:hover:bg-white/[0.02] transition-colors'
+                  : 'py-1.5'
+              }`}
+            >
+              {numbered ? (
+                <span className="text-[11px] font-mono tabular-nums text-amber-700/85 dark:text-amber-400/90 mt-1 shrink-0 w-5">
+                  {String(idx + 1).padStart(2, '0')}
+                </span>
+              ) : (
+                <span className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${dotColor}`} />
+              )}
               <input
                 value={item}
                 onChange={(e) => {
@@ -170,7 +185,7 @@ export const ClientBulletListEditor: React.FC<BulletListEditorProps> = ({
                 type="button"
                 onClick={() => onChange(values.filter((_, i) => i !== idx))}
                 aria-label="删除此条"
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 text-zinc-400 hover:text-rose-500 transition-opacity shrink-0"
+                className="ae-press opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 p-1 text-zinc-400 hover:text-rose-500 transition-opacity shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -179,7 +194,7 @@ export const ClientBulletListEditor: React.FC<BulletListEditorProps> = ({
         </div>
       )}
 
-      <div className="flex items-center gap-1.5 pt-0.5">
+      <div className="flex items-center gap-1.5 pt-1">
         <input
           value={draftLine}
           onChange={(e) => setDraftLine(e.target.value)}
@@ -196,7 +211,7 @@ export const ClientBulletListEditor: React.FC<BulletListEditorProps> = ({
           type="button"
           disabled={!draftLine.trim()}
           onClick={handleAdd}
-          className="h-8 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.03] dark:hover:bg-white/[0.05] disabled:opacity-35 inline-flex items-center gap-1 transition-colors shrink-0"
+          className="ae-press h-8 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.11] text-[12px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-black/[0.03] dark:hover:bg-white/[0.05] disabled:opacity-35 inline-flex items-center gap-1 shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
           {addLabel}
