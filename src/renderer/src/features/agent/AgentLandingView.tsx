@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   Briefcase,
+  CheckCircle2,
   ClipboardList,
   Compass,
   Cpu,
@@ -21,11 +22,13 @@ import {
   Wrench,
   X
 } from 'lucide-react'
+import { formatBudgetDisplay } from '@shared/briefSync'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type {
   AICapability,
   AIProviderKind,
   AgentChatSuggestedAction,
+  AgentToolCallRecord,
   EventType,
   PickedBriefFile,
   Project,
@@ -100,6 +103,10 @@ export const AgentLandingView: React.FC = () => {
     sendLandingAgentMessage,
     cancelActiveRun,
     selectProject,
+    openClient,
+    openLibrary,
+    setStrategySubView,
+    setExecutionSubView,
     setNavSection
   } = useWorkspaceStore()
 
@@ -196,6 +203,8 @@ export const AgentLandingView: React.FC = () => {
   const handleSuggestedAction = (action: AgentChatSuggestedAction): void => {
     if (action.kind === 'open_stage' && action.projectId && action.stage) {
       selectProject(action.projectId, action.stage)
+      if (action.strategySubView) setStrategySubView(action.strategySubView)
+      if (action.executionSubView) setExecutionSubView(action.executionSubView)
       return
     }
     if (action.kind === 'run_capability' && action.capability) {
@@ -214,9 +223,32 @@ export const AgentLandingView: React.FC = () => {
       return
     }
     if (action.kind === 'open_clients') {
-      setNavSection('clients')
+      openClient(action.clientId ?? null)
     } else if (action.kind === 'open_library') {
-      setNavSection('library')
+      openLibrary(
+        action.libraryAssetId ? { assetId: action.libraryAssetId, scope: 'library' } : { scope: 'library' }
+      )
+    } else if (action.kind === 'open_projects') {
+      setNavSection('projects')
+    } else if (action.kind === 'open_settings') {
+      setNavSection('settings')
+    }
+  }
+
+  const handleOpenToolEntity = (tc: AgentToolCallRecord): void => {
+    if (tc.status !== 'success' || !tc.entityId) return
+    if (tc.entityType === 'client') {
+      if (clients.some((c) => c.id === tc.entityId)) openClient(tc.entityId)
+    } else if (tc.entityType === 'project' || tc.entityType === 'brief' || tc.entityType === 'strategy' || tc.entityType === 'execution') {
+      if (projects.some((p) => p.id === tc.entityId)) {
+        const stage: ProjectStage | undefined =
+          tc.entityType === 'brief' || tc.entityType === 'strategy' || tc.entityType === 'execution'
+            ? tc.entityType
+            : undefined
+        selectProject(tc.entityId, stage)
+      }
+    } else if (tc.entityType === 'library') {
+      openLibrary({ assetId: tc.entityId, scope: 'library' })
     }
   }
 
@@ -323,8 +355,8 @@ export const AgentLandingView: React.FC = () => {
           }}
           placeholder={
             boundProject
-              ? `围绕「${boundProject.name}」提问，或输入 /brief /strategy /execution`
-              : '粘贴客户 Brief、拖入文件，或直接向 Agent 下达指令'
+              ? `围绕「${boundProject.name}」提问或直接操作（改预算/物料/策略/导出），支持 /brief /strategy /execution`
+              : '向 Agent 下达指令：建客户/建项目、贴入 Brief、查改数据或拖入文件'
           }
           className="w-full px-4 pt-3.5 pb-2 bg-transparent resize-none outline-none text-[14px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 leading-relaxed selectable"
         />
@@ -598,8 +630,7 @@ export const AgentLandingView: React.FC = () => {
                             {status.label}
                           </span>
                           <span className="text-zinc-400 tabular-nums">
-                            ¥{(project.budgetMin / 10000).toFixed(0)}–
-                            {(project.budgetMax / 10000).toFixed(0)}万
+                            {formatBudgetDisplay(project.budgetMin, project.budgetMax)}
                           </span>
                           <button
                             type="button"
@@ -659,6 +690,49 @@ export const AgentLandingView: React.FC = () => {
                         </span>
                         <span className="tabular-nums">{formatTime(msg.createdAt)}</span>
                       </div>
+
+                      {/* Compact Hairline Tool Execution Receipts */}
+                      {msg.toolCalls && msg.toolCalls.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {msg.toolCalls.map((tc) => {
+                            const clickable =
+                              tc.status === 'success' &&
+                              Boolean(tc.entityId) &&
+                              ['client', 'project', 'brief', 'strategy', 'execution', 'library'].includes(
+                                tc.entityType || ''
+                              )
+                            const body = (
+                              <>
+                                {tc.status === 'success' ? (
+                                  <CheckCircle2 className="w-3 h-3 text-[#225d4e] dark:text-emerald-400 shrink-0" />
+                                ) : (
+                                  <AlertCircle className="w-3 h-3 text-rose-500 shrink-0" />
+                                )}
+                                <span className="truncate max-w-[240px]">{tc.label}</span>
+                              </>
+                            )
+                            return clickable ? (
+                              <button
+                                key={tc.id}
+                                type="button"
+                                onClick={() => handleOpenToolEntity(tc)}
+                                title={tc.summary}
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-white/80 dark:bg-[#17181B] text-[11.5px] text-zinc-600 dark:text-zinc-300 hover:border-[#225d4e]/50 hover:text-[#225d4e] dark:hover:text-emerald-300 transition-colors"
+                              >
+                                {body}
+                              </button>
+                            ) : (
+                              <span
+                                key={tc.id}
+                                title={tc.summary}
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-black/[0.07] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.03] text-[11.5px] text-zinc-500 dark:text-zinc-400"
+                              >
+                                {body}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
 
                       {msg.isError ? (
                         <div className="flex items-start gap-2 text-[13px] text-rose-600 dark:text-rose-400">

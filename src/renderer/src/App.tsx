@@ -1,10 +1,11 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   AlertCircle,
   Bot,
   CheckCircle2,
   FolderOpen,
   Loader2,
+  Maximize2,
   MessageSquare,
   PanelLeft,
   RotateCcw
@@ -15,6 +16,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { LaunchSplash } from './components/LaunchSplash'
 import { NewProjectModal } from './components/NewProjectModal'
 import { Sidebar } from './components/Sidebar'
+import { TaskProgressOverlay } from './components/TaskProgressOverlay'
 import { OverflowMenu } from './components/ui/OverflowMenu'
 import { AgentLandingView } from './features/agent/AgentLandingView'
 import { BriefView } from './features/brief/BriefView'
@@ -25,7 +27,13 @@ import { OnboardingView } from './features/onboarding/OnboardingView'
 import { ProjectsOverview } from './features/projects/ProjectsOverview'
 import { SettingsView } from './features/settings/SettingsView'
 import { StrategyLabView } from './features/strategy/StrategyLabView'
-import { useWorkspaceStore } from './store/useWorkspaceStore'
+import { isFullScreenProgressCapability, useWorkspaceStore } from './store/useWorkspaceStore'
+
+function formatMiniElapsed(seconds: number): string {
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
 
 export default function App(): React.ReactElement {
   const {
@@ -45,6 +53,9 @@ export default function App(): React.ReactElement {
     sidebarCollapsed,
     agentDrawerOpen,
     isAgentRunning,
+    activeRunMeta,
+    latestLiveStatus,
+    taskProgressMinimized,
     toasts,
     bootstrap,
     dismissSplash,
@@ -52,6 +63,7 @@ export default function App(): React.ReactElement {
     pushStreamEvent,
     setSidebarCollapsed,
     setAgentDrawerOpen,
+    setTaskProgressMinimized,
     setCommandPaletteOpen,
     setNewProjectModalOpen,
     setNavSection,
@@ -59,6 +71,24 @@ export default function App(): React.ReactElement {
     openAgentWithProject,
     dismissToast
   } = useWorkspaceStore()
+
+  const showMinimizedPill = Boolean(
+    isAgentRunning &&
+      activeRunMeta &&
+      activeRunMeta.source === 'workspace' &&
+      isFullScreenProgressCapability(activeRunMeta.capability) &&
+      taskProgressMinimized
+  )
+  const [bgElapsedSec, setBgElapsedSec] = useState(0)
+
+  useEffect(() => {
+    if (!showMinimizedPill || !activeRunMeta?.startedAt) return
+    const startMs = Date.parse(activeRunMeta.startedAt) || Date.now()
+    const sync = (): void => setBgElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)))
+    sync()
+    const timer = setInterval(sync, 1000)
+    return () => clearInterval(timer)
+  }, [showMinimizedPill, activeRunMeta?.startedAt])
 
   useEffect(() => {
     void bootstrap()
@@ -156,14 +186,27 @@ export default function App(): React.ReactElement {
             key={t.id}
             role="status"
             onClick={() => dismissToast(t.id)}
-            className="pointer-events-auto cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-lg border border-black/[0.12] dark:border-white/[0.12] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[12px] shadow-sm"
+            className="pointer-events-auto cursor-pointer flex items-center gap-2.5 px-3.5 py-2 rounded-lg border border-black/[0.12] dark:border-white/[0.12] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[12px] shadow-sm"
           >
             {t.tone === 'error' ? (
               <AlertCircle className="w-3.5 h-3.5 text-rose-400 dark:text-rose-600 shrink-0" />
             ) : (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600 shrink-0" />
             )}
-            <span className="max-w-[460px] truncate">{t.message}</span>
+            <span className="max-w-[420px] truncate">{t.message}</span>
+            {t.action && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  t.action!.onClick()
+                  dismissToast(t.id)
+                }}
+                className="ml-1 px-2 py-0.5 rounded bg-white/15 dark:bg-black/10 hover:bg-white/25 dark:hover:bg-black/20 text-[11.5px] font-medium shrink-0 transition-colors"
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -241,7 +284,25 @@ export default function App(): React.ReactElement {
               </div>
 
               {/* Right Toolbar Actions (Strictly Ghost / Overflow, never solid brand fill) */}
-              <div className="flex items-center gap-1 app-no-drag shrink-0">
+              <div className="flex items-center gap-1.5 app-no-drag shrink-0">
+                {showMinimizedPill && activeRunMeta && (
+                  <button
+                    type="button"
+                    onClick={() => setTaskProgressMinimized(false)}
+                    title={
+                      latestLiveStatus?.text || `${activeRunMeta.title}正在后台运行，点击展开全屏进度`
+                    }
+                    className="h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.11] bg-black/[0.03] dark:bg-white/[0.05] hover:border-[#225d4e]/50 text-[12px] text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-colors max-w-[260px]"
+                  >
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#225d4e] dark:text-emerald-400 shrink-0" />
+                    <span className="truncate font-medium">后台运行 · {activeRunMeta.title}</span>
+                    <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+                      {formatMiniElapsed(bgElapsedSec)}
+                    </span>
+                    <Maximize2 className="w-3 h-3 text-zinc-400 shrink-0" />
+                  </button>
+                )}
+
                 {onboardingDevMode && (
                   <button
                     type="button"
@@ -319,9 +380,10 @@ export default function App(): React.ReactElement {
           {/* Collapsible Right Copilot Drawer (Hidden on Agent Landing View) */}
           {navSection !== 'agent' && <AgentCopilotDrawer />}
 
-          {/* Modals */}
+          {/* Modals & Full-Screen Task Progress */}
           <CommandPalette />
           <NewProjectModal />
+          <TaskProgressOverlay />
         </div>
       )}
 

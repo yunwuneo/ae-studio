@@ -8,9 +8,11 @@ import type {
   AgentArtifactLink,
   AgentChatMessage,
   AgentChatSuggestedAction,
+  AgentNavigationIntent,
   AgentRunRecord,
   AgentStreamEvent,
   AgentThread,
+  AgentWorkspaceSync,
   ClientProfile,
   CreateProjectInput,
   EventType,
@@ -37,12 +39,25 @@ export interface ToastItem {
   id: string
   message: string
   tone: 'info' | 'success' | 'error'
+  action?: {
+    label: string
+    onClick: () => void
+  }
 }
 
 export interface LiveAgentStatus {
   phase: 'status' | 'tool' | 'thinking' | 'generating'
   text: string
   updatedAt: string
+}
+
+export interface LiveActivityEntry {
+  id: string
+  phase: 'status' | 'tool' | 'thinking' | 'generating'
+  text: string
+  toolName?: string
+  done?: boolean
+  timestamp: string
 }
 
 export interface ActiveRunMeta {
@@ -52,6 +67,10 @@ export interface ActiveRunMeta {
   instruction?: string
   startedAt: string
   source: 'landing' | 'workspace'
+}
+
+export function isFullScreenProgressCapability(cap?: AICapability): boolean {
+  return cap === 'brief_decode' || cap === 'strategy_research' || cap === 'execution_plan'
 }
 
 export type { AgentArtifactLink, AgentChatMessage, AgentThread }
@@ -184,11 +203,7 @@ function shouldAutoCreateProjectFromMessage(
   if (files.length > 0) return true
   if (forceCapability === 'brief_decode') return true
   if (/^\/brief\b/i.test(text.trim())) return true
-  const cleaned = text.trim()
-  const hasEventSignal =
-    /(快闪|pop-?up|路演|巡展|展会|展位|特装|brief|需求书|活动方案)/i.test(cleaned) &&
-    /(预算|万|㎡|平米|场地|拆解|立项|新建|城市|上海|北京|深圳|广州|杭州|成都)/.test(cleaned)
-  return hasEventSignal || cleaned.length >= 110
+  return false
 }
 
 function buildArtifactForCapability(project: Project, capability: AICapability): AgentArtifactLink {
@@ -291,6 +306,8 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   activeRunId: string | null
   activeRunMeta: ActiveRunMeta | null
   latestLiveStatus: LiveAgentStatus | null
+  liveActivityLog: LiveActivityEntry[]
+  taskProgressMinimized: boolean
   liveThinkingBuffer: string
   liveChatStreamText: string
   copilotClearedAt: Record<string, string>
@@ -354,12 +371,15 @@ interface WorkspaceStore extends Omit<LibraryAPI, 'listLibraryItems'> {
   }) => Promise<void>
 
   runAgentTask: (input: RunAgentTaskInput) => Promise<void>
-  sendCopilotChat: (projectId: string, message: string) => Promise<void>
+  sendCopilotChat: (projectId: string | null, message: string) => Promise<void>
+  applyAgentWorkspaceSync: (sync: AgentWorkspaceSync, threadId?: string) => void
+  applyNavigationIntent: (nav: AgentNavigationIntent) => void
+  setTaskProgressMinimized: (minimized: boolean) => void
   cancelActiveRun: () => Promise<void>
   pushStreamEvent: (evt: AgentStreamEvent) => void
 
   exportProject: (kind: 'pptx' | 'xlsx' | 'md') => Promise<void>
-  notify: (message: string, tone?: ToastItem['tone']) => void
+  notify: (message: string, tone?: ToastItem['tone'], action?: ToastItem['action']) => void
   dismissToast: (id: string) => void
 }
 
@@ -481,6 +501,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeRunId: null,
   activeRunMeta: null,
   latestLiveStatus: null,
+  liveActivityLog: [],
+  taskProgressMinimized: false,
   liveThinkingBuffer: '',
   liveChatStreamText: '',
   copilotClearedAt: {},
@@ -955,6 +977,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               : `正在执行「${title}」…`,
             updatedAt: startedAt
           },
+          liveActivityLog: [],
+          taskProgressMinimized: false,
           liveThinkingBuffer: '',
           liveChatStreamText: ''
         })
@@ -974,6 +998,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           activeRunId: null,
           activeRunMeta: null,
           latestLiveStatus: null,
+          liveActivityLog: [],
+          taskProgressMinimized: false,
           liveThinkingBuffer: '',
           liveChatStreamText: '',
           activeProjectId: project.id,
@@ -1039,6 +1065,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           text: '正在思考并检索本地上下文…',
           updatedAt: startedAt
         },
+        liveActivityLog: [],
+        taskProgressMinimized: false,
         liveThinkingBuffer: '',
         liveChatStreamText: ''
       })
@@ -1053,6 +1081,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         message: trimmed,
         projectId: targetProjectId || undefined,
         clientId: thread.clientId || undefined,
+        activeStage: get().activeStage,
+        activeView: get().navSection,
         history,
         providerOverride: chatRule?.primary,
         modelOverride: chatRule?.modelOverride,
@@ -1064,18 +1094,38 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeRunId: null,
         activeRunMeta: null,
         latestLiveStatus: null,
+        liveActivityLog: [],
+        taskProgressMinimized: false,
         liveThinkingBuffer: '',
         liveChatStreamText: ''
       })
 
-      appendMessage({
-        id: `msg-a-${Date.now()}`,
-        role: 'assistant',
-        content: res.reply,
-        createdAt: new Date().toISOString(),
-        providerUsed: res.providerUsed,
-        suggestedActions: res.suggestedActions
-      })
+      if (res.workspaceSync) {
+        get().applyAgentWorkspaceSync(res.workspaceSync, threadId)
+      }
+
+      const resolvedBoundProjectId =
+        res.workspaceSync?.boundProjectId !== undefined
+          ? res.workspaceSync.boundProjectId
+          : undefined
+
+      appendMessage(
+        {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          content: res.reply,
+          createdAt: new Date().toISOString(),
+          providerUsed: res.providerUsed,
+          toolCalls: res.toolCalls,
+          artifact: res.artifact,
+          suggestedActions: res.suggestedActions
+        },
+        resolvedBoundProjectId
+      )
+
+      if (res.navigation) {
+        get().applyNavigationIntent(res.navigation)
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent 执行失败'
       set({
@@ -1083,6 +1133,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeRunId: null,
         activeRunMeta: null,
         latestLiveStatus: null,
+        liveActivityLog: [],
+        taskProgressMinimized: false,
         liveThinkingBuffer: '',
         liveChatStreamText: ''
       })
@@ -1330,9 +1382,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  setTaskProgressMinimized: (taskProgressMinimized) => set({ taskProgressMinimized }),
+
   runAgentTask: async (input) => {
     const startedAt = new Date().toISOString()
     const title = getCapabilityActionLabel(input.capability)
+    const initialStatusText = '正在准备项目上下文与 Agent 通道…'
     set({
       isAgentRunning: true,
       activeRunMeta: {
@@ -1345,25 +1400,50 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       },
       latestLiveStatus: {
         phase: 'status',
-        text: '正在准备项目上下文与 Agent 通道…',
+        text: initialStatusText,
         updatedAt: startedAt
       },
+      liveActivityLog: [
+        {
+          id: `act-init-${Date.now()}`,
+          phase: 'status',
+          text: initialStatusText,
+          done: false,
+          timestamp: startedAt
+        }
+      ],
+      taskProgressMinimized: false,
       liveThinkingBuffer: '',
       liveChatStreamText: ''
     })
     try {
       const { run, project } = await window.aeStudio.runAgentTask(input)
+      const wasMinimized = get().taskProgressMinimized
+      const targetStage: ProjectStage =
+        input.capability === 'brief_decode'
+          ? 'brief'
+          : input.capability === 'execution_plan'
+            ? 'execution'
+            : 'strategy'
+      const userIsElsewhere =
+        get().navSection !== 'project-workspace' ||
+        get().activeProjectId !== project.id ||
+        get().activeStage !== targetStage
+
       set((s) => ({
         isAgentRunning: false,
         activeRunId: null,
         activeRunMeta: null,
         latestLiveStatus: null,
+        liveActivityLog: [],
+        taskProgressMinimized: false,
         liveThinkingBuffer: '',
         liveChatStreamText: '',
         projects: s.projects.map((p) => (p.id === project.id ? project : p)),
         recentRuns: [run, ...s.recentRuns.filter((r) => r.id !== run.id)].slice(0, 30),
         activeStage:
           s.activeProjectId === project.id &&
+          s.navSection === 'project-workspace' &&
           (input.capability === 'strategy_research' || input.capability === 'execution_plan')
             ? project.stage
             : s.activeStage,
@@ -1372,7 +1452,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             ? project.deckSlides[0]?.id ?? s.selectedSlideId
             : s.selectedSlideId
       }))
-      get().notify(run.summary || 'AI 任务执行完成', 'success')
+
+      if (wasMinimized && userIsElsewhere) {
+        get().notify(`「${project.name}」${title}已完成`, 'success', {
+          label: '立即查看',
+          onClick: () => get().selectProject(project.id, targetStage)
+        })
+      } else {
+        get().notify(run.summary || 'AI 任务执行完成', 'success')
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'AI 任务执行失败'
       const failedRecord: AgentRunRecord = {
@@ -1393,6 +1481,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeRunId: null,
         activeRunMeta: null,
         latestLiveStatus: null,
+        liveActivityLog: [],
+        taskProgressMinimized: false,
         liveThinkingBuffer: '',
         liveChatStreamText: '',
         recentRuns: [failedRecord, ...s.recentRuns.filter((r) => r.id !== failedRecord.id)].slice(
@@ -1404,21 +1494,118 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  applyAgentWorkspaceSync: (sync, threadId) => {
+    set((s) => {
+      const projectIds = new Set(sync.projects.map((p) => p.id))
+      const clientIds = new Set(sync.clients.map((c) => c.id))
+      const libraryIds = new Set(sync.libraryItems.map((i) => i.id))
+
+      const nextActiveProjectId =
+        sync.boundProjectId && projectIds.has(sync.boundProjectId)
+          ? sync.boundProjectId
+          : s.activeProjectId && projectIds.has(s.activeProjectId)
+            ? s.activeProjectId
+            : sync.projects[0]?.id ?? null
+
+      const nextSelectedClientId =
+        s.selectedClientId && clientIds.has(s.selectedClientId) ? s.selectedClientId : null
+
+      const nextThreads = s.agentThreads.map((t) => {
+        const cleanedProjId = t.projectId && projectIds.has(t.projectId) ? t.projectId : null
+        const cleanedClientId = t.clientId && clientIds.has(t.clientId) ? t.clientId : null
+        if (threadId && t.id === threadId) {
+          return {
+            ...t,
+            projectId:
+              sync.boundProjectId !== undefined
+                ? sync.boundProjectId && projectIds.has(sync.boundProjectId)
+                  ? sync.boundProjectId
+                  : null
+                : cleanedProjId,
+            clientId:
+              sync.boundClientId !== undefined
+                ? sync.boundClientId && clientIds.has(sync.boundClientId)
+                  ? sync.boundClientId
+                  : null
+                : cleanedClientId
+          }
+        }
+        if (cleanedProjId !== t.projectId || cleanedClientId !== t.clientId) {
+          return { ...t, projectId: cleanedProjId, clientId: cleanedClientId }
+        }
+        return t
+      })
+
+      const nextDeletedLibraryIds = new Set(
+        [...s.deletedLibraryIds].filter((id) => !libraryIds.has(id))
+      )
+
+      const nextActiveProject = sync.projects.find((p) => p.id === nextActiveProjectId) || null
+      return {
+        clients: sync.clients,
+        projects: sync.projects,
+        libraryItems: sync.libraryItems,
+        deletedLibraryIds: nextDeletedLibraryIds,
+        activeProjectId: nextActiveProjectId,
+        selectedClientId: nextSelectedClientId,
+        agentThreads: nextThreads,
+        navSection:
+          s.navSection === 'project-workspace' && !nextActiveProject ? 'projects' : s.navSection
+      }
+    })
+  },
+
+  applyNavigationIntent: (nav) => {
+    const state = get()
+    if (nav.section === 'project-workspace') {
+      const targetId = nav.projectId || state.activeProjectId
+      if (targetId && state.projects.some((p) => p.id === targetId)) {
+        state.selectProject(targetId, nav.stage)
+        if (nav.strategySubView) state.setStrategySubView(nav.strategySubView)
+        if (nav.executionSubView) state.setExecutionSubView(nav.executionSubView)
+      } else {
+        state.setNavSection('projects')
+      }
+      return
+    }
+    if (nav.section === 'clients') {
+      state.openClient(nav.clientId ?? null)
+      return
+    }
+    if (nav.section === 'library') {
+      state.openLibrary(
+        nav.libraryAssetId ? { assetId: nav.libraryAssetId, scope: 'library' } : { scope: 'library' }
+      )
+      return
+    }
+    state.setNavSection(nav.section)
+  },
+
   sendCopilotChat: async (projectId, message) => {
     const startedAt = new Date().toISOString()
+    const runScopeId = projectId || '__global__'
+    const recentChatHistory = get()
+      .recentRuns.filter((r) => r.projectId === runScopeId && r.capability === 'agent_chat' && r.status === 'completed')
+      .slice(0, 4)
+      .reverse()
+      .flatMap((r) => [
+        ...(r.instruction ? [{ role: 'user' as const, content: r.instruction }] : []),
+        ...(r.summary ? [{ role: 'assistant' as const, content: r.summary }] : [])
+      ])
+
     set({
       isAgentRunning: true,
       activeRunMeta: {
         projectId,
         capability: 'agent_chat',
-        title: 'Agent 咨询',
+        title: 'Agent 对话执行',
         instruction: message,
         startedAt,
         source: 'workspace'
       },
       latestLiveStatus: {
         phase: 'status',
-        text: '正在分析当前项目上下文…',
+        text: '正在读取当前上下文并规划操作…',
         updatedAt: startedAt
       },
       liveThinkingBuffer: '',
@@ -1428,22 +1615,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const chatRule = get().settings?.routing.agent_chat
       const res = await window.aeStudio.sendAgentChat({
         message,
-        projectId,
+        projectId: projectId || undefined,
+        clientId: get().selectedClientId || undefined,
+        activeStage: get().activeStage,
+        activeView: get().navSection,
+        history: recentChatHistory,
         providerOverride: chatRule?.primary,
         modelOverride: chatRule?.modelOverride,
         reasoningEffort: chatRule?.reasoningEffort
       })
+
+      if (res.workspaceSync) {
+        get().applyAgentWorkspaceSync(res.workspaceSync)
+      }
+
       const record: AgentRunRecord = {
         id: res.runId,
-        projectId,
+        projectId: runScopeId,
         capability: 'agent_chat',
         providerUsed: res.providerUsed,
-        title: 'Agent 咨询',
+        title: 'Agent 对话执行',
         instruction: message,
         status: 'completed',
         startedAt,
         completedAt: new Date().toISOString(),
         events: [],
+        toolCalls: res.toolCalls,
         summary: res.reply
       }
       set((s) => ({
@@ -1455,14 +1652,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         liveChatStreamText: '',
         recentRuns: [record, ...s.recentRuns.filter((r) => r.id !== record.id)].slice(0, 30)
       }))
+
+      if (res.navigation) {
+        get().applyNavigationIntent(res.navigation)
+      }
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : '对话失败'
       const record: AgentRunRecord = {
         id: get().activeRunId || `chat-err-${Date.now()}`,
-        projectId,
+        projectId: runScopeId,
         capability: 'agent_chat',
         providerUsed: 'builtin-demo',
-        title: 'Agent 咨询',
+        title: 'Agent 对话执行',
         instruction: message,
         status: errorMessage.includes('中止') ? 'cancelled' : 'failed',
         startedAt,
@@ -1492,6 +1693,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       activeRunId: null,
       activeRunMeta: null,
       latestLiveStatus: null,
+      liveActivityLog: [],
+      taskProgressMinimized: false,
       liveThinkingBuffer: '',
       liveChatStreamText: ''
     })
@@ -1502,39 +1705,112 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((s) => {
       if (!s.isAgentRunning) return s
       const activeRunId = evt.runId
+      const markPrevDone = (entries: LiveActivityEntry[]): LiveActivityEntry[] =>
+        entries.map((e, idx) => (idx === entries.length - 1 ? { ...e, done: true } : e))
 
       if (evt.type === 'status') {
+        const last = s.liveActivityLog[s.liveActivityLog.length - 1]
+        const nextLog =
+          last && last.phase === 'status' && last.text === evt.message
+            ? s.liveActivityLog
+            : [
+                ...markPrevDone(s.liveActivityLog),
+                {
+                  id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  phase: 'status' as const,
+                  text: evt.message,
+                  done: false,
+                  timestamp: evt.timestamp
+                }
+              ].slice(-40)
         return {
           activeRunId,
           liveThinkingBuffer: '',
+          liveActivityLog: nextLog,
           latestLiveStatus: { phase: 'status', text: evt.message, updatedAt: evt.timestamp }
         }
       }
       if (evt.type === 'tool_call') {
+        const text = evt.summary || `调用 ${evt.toolName}…`
+        const nextLog: LiveActivityEntry[] = [
+          ...markPrevDone(s.liveActivityLog),
+          {
+            id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            phase: 'tool' as const,
+            toolName: evt.toolName,
+            text,
+            done: false,
+            timestamp: evt.timestamp
+          }
+        ].slice(-40)
         return {
           activeRunId,
           liveThinkingBuffer: '',
+          liveActivityLog: nextLog,
           latestLiveStatus: {
             phase: 'tool',
-            text: evt.summary || `调用 ${evt.toolName}…`,
+            text,
             updatedAt: evt.timestamp
           }
         }
       }
       if (evt.type === 'tool_result') {
+        const idx = [...s.liveActivityLog]
+          .reverse()
+          .findIndex((e) => e.phase === 'tool' && e.toolName === evt.toolName && !e.done)
+        let nextLog: LiveActivityEntry[]
+        if (idx >= 0) {
+          const targetIdx = s.liveActivityLog.length - 1 - idx
+          nextLog = s.liveActivityLog.map((e, i) =>
+            i === targetIdx ? { ...e, text: evt.summary, done: true, timestamp: evt.timestamp } : e
+          )
+        } else {
+          nextLog = [
+            ...markPrevDone(s.liveActivityLog),
+            {
+              id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              phase: 'tool' as const,
+              toolName: evt.toolName,
+              text: evt.summary,
+              done: true,
+              timestamp: evt.timestamp
+            }
+          ].slice(-40)
+        }
         return {
           activeRunId,
+          liveActivityLog: nextLog,
           latestLiveStatus: { phase: 'tool', text: evt.summary, updatedAt: evt.timestamp }
         }
       }
       if (evt.type === 'thinking') {
-        const nextBuf = `${s.liveThinkingBuffer}${evt.delta}`.slice(-280)
+        const nextBuf = `${s.liveThinkingBuffer}${evt.delta}`.slice(-800)
+        const latestLine = extractLatestThinkingLine(nextBuf)
+        const last = s.liveActivityLog[s.liveActivityLog.length - 1]
+        const nextLog: LiveActivityEntry[] =
+          last && last.phase === 'thinking'
+            ? s.liveActivityLog.map((e, i) =>
+                i === s.liveActivityLog.length - 1
+                  ? { ...e, text: latestLine, timestamp: evt.timestamp }
+                  : e
+              )
+            : [
+                ...markPrevDone(s.liveActivityLog),
+                {
+                  id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  phase: 'thinking' as const,
+                  text: latestLine,
+                  done: false,
+                  timestamp: evt.timestamp
+                }
+              ].slice(-40)
         return {
           activeRunId,
           liveThinkingBuffer: nextBuf,
+          liveActivityLog: nextLog,
           latestLiveStatus: {
             phase: 'thinking',
-            text: extractLatestThinkingLine(nextBuf),
+            text: latestLine,
             updatedAt: evt.timestamp
           }
         }
@@ -1554,20 +1830,40 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         if (s.latestLiveStatus?.phase === 'generating' && s.activeRunId === activeRunId) {
           return s
         }
+        const genText = '正在整理结构化结果并校验字段…'
+        const nextLog: LiveActivityEntry[] = [
+          ...markPrevDone(s.liveActivityLog),
+          {
+            id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            phase: 'generating' as const,
+            text: genText,
+            done: false,
+            timestamp: evt.timestamp
+          }
+        ].slice(-40)
         return {
           activeRunId,
           liveThinkingBuffer: '',
+          liveActivityLog: nextLog,
           latestLiveStatus: {
             phase: 'generating',
-            text: '正在整理结构化结果…',
+            text: genText,
             updatedAt: evt.timestamp
           }
+        }
+      }
+      if (evt.type === 'turn_reset') {
+        return {
+          activeRunId,
+          liveThinkingBuffer: '',
+          liveChatStreamText: ''
         }
       }
       if (evt.type === 'completed' || evt.type === 'error') {
         return {
           activeRunId,
           liveThinkingBuffer: '',
+          liveActivityLog: markPrevDone(s.liveActivityLog),
           latestLiveStatus: null
         }
       }
@@ -1593,12 +1889,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
-  notify: (message, tone = 'info') => {
+  notify: (message, tone = 'info', action) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    set((s) => ({ toasts: [...s.toasts, { id, message, tone }] }))
-    setTimeout(() => {
-      get().dismissToast(id)
-    }, 3800)
+    set((s) => ({ toasts: [...s.toasts, { id, message, tone, action }] }))
+    setTimeout(
+      () => {
+        get().dismissToast(id)
+      },
+      action ? 7200 : 3800
+    )
   },
 
   dismissToast: (id) => {

@@ -27,6 +27,11 @@ export interface AdapterRunContext {
   config: ProviderUserConfig
   signal: AbortSignal
   emit: (event: AgentStreamPayload) => void
+  /**
+   * Optional multi-turn tool-loop hook. Given the assistant output of the current turn,
+   * returns the next user/tool-result prompt to continue the same conversation, or null to finish.
+   */
+  continueTurn?: (assistantOutput: string, turnIndex: number) => Promise<string | null>
 }
 
 export interface AdapterRunResult {

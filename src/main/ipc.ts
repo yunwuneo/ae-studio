@@ -285,11 +285,17 @@ export function registerIpcHandlers(
     return aiRuntime.runTask(input)
   })
 
+  ipcMain.handle(IPC_CHANNELS.AI_LIST_TOOLS, () => {
+    return aiRuntime.listTools()
+  })
+
   ipcMain.handle(IPC_CHANNELS.AI_SEND_CHAT, async (_evt, input: SendAgentChatInput) => {
     const schema = z.object({
       message: z.string().trim().min(1).max(20000),
       projectId: z.string().min(1).optional(),
       clientId: z.string().min(1).optional(),
+      activeStage: z.enum(['brief', 'strategy', 'execution']).optional(),
+      activeView: z.string().max(64).optional(),
       history: z
         .array(
           z.object({

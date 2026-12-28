@@ -14,6 +14,7 @@ import type {
   AgentRunRecord,
   AgentStreamEvent,
   AgentThread,
+  AgentToolDescriptor,
   AppLaunchContext,
   ClientProfile,
   CreateProjectInput,
@@ -47,6 +48,7 @@ export const IPC_CHANNELS = {
   AI_TEST_PROVIDER: 'ai:test-provider',
   AI_RUN_TASK: 'ai:run-task',
   AI_SEND_CHAT: 'ai:send-chat',
+  AI_LIST_TOOLS: 'ai:list-tools',
   AI_CANCEL_RUN: 'ai:cancel-run',
   AI_STREAM_EVENT: 'ai:stream-event',
   AGENT_THREAD_SAVE: 'agent:thread-save',
@@ -149,6 +151,7 @@ export interface AEStudioAPI extends LibraryAPI {
     project: Project
   }>
   sendAgentChat: (input: SendAgentChatInput) => Promise<SendAgentChatResult>
+  listAgentTools: () => Promise<AgentToolDescriptor[]>
   saveAgentThread: (thread: AgentThread) => Promise<AgentThread>
   deleteAgentThread: (threadId: string) => Promise<{ ok: boolean }>
   cancelAgentRun: (runId: string) => Promise<{ ok: boolean }>

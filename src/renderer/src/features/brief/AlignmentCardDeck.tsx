@@ -381,6 +381,9 @@ export const AlignmentCardDeck: React.FC<AlignmentCardDeckProps> = ({
                           Q{idx + 1}/{count}
                         </span>
                         <span>· {q.category}</span>
+                        {(q.targetField || (q.optionPatches && Object.keys(q.optionPatches).length > 0)) && (
+                          <span className="text-[#225d4e] dark:text-emerald-300">· 同步项目参数</span>
+                        )}
                         {q.status === 'ask_client' && (
                           <span className="text-amber-600 dark:text-amber-400">· 待问客户</span>
                         )}

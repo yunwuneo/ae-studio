@@ -73,6 +73,27 @@ export type DecodedBrief = z.infer<typeof DecodedBriefSchema>
 
 export type AlignmentSelectionMode = 'single' | 'multiple'
 
+export const AlignmentTargetFieldSchema = z.enum([
+  'budget',
+  'city',
+  'venueAreaSqm',
+  'venueType',
+  'targetDate',
+  'eventType'
+])
+export type AlignmentTargetField = z.infer<typeof AlignmentTargetFieldSchema>
+
+export const ProjectParameterPatchSchema = z.object({
+  eventType: EventTypeSchema.optional(),
+  city: z.string().trim().min(1).max(80).optional(),
+  targetDate: z.string().trim().max(32).optional(),
+  budgetMin: z.number().finite().nonnegative().optional(),
+  budgetMax: z.number().finite().nonnegative().optional(),
+  venueType: z.string().trim().min(1).max(120).optional(),
+  venueAreaSqm: z.number().finite().positive().optional()
+})
+export type ProjectParameterPatch = z.infer<typeof ProjectParameterPatchSchema>
+
 export const AlignmentQuestionSchema = z.object({
   id: z.string(),
   category: z.string(),
@@ -80,6 +101,8 @@ export const AlignmentQuestionSchema = z.object({
   rationale: z.string(),
   selectionMode: z.enum(['single', 'multiple']).optional(),
   suggestedOptions: z.array(z.string()),
+  targetField: AlignmentTargetFieldSchema.optional(),
+  optionPatches: z.record(z.string(), ProjectParameterPatchSchema).optional(),
   selectedOptions: z.array(z.string()).default([]),
   customAnswer: z.string().default(''),
   status: z.enum(['pending', 'answered', 'ask_client']).default('pending')
@@ -515,12 +538,58 @@ export type AgentStreamPayload =
   | { type: 'tool_call'; toolName: string; summary: string }
   | { type: 'tool_result'; toolName: string; summary: string }
   | { type: 'text_delta'; delta: string }
+  | { type: 'turn_reset' }
   | { type: 'completed'; summary: string }
   | { type: 'error'; message: string }
 
 export type AgentStreamEvent = AgentStreamPayload & {
   runId: string
   timestamp: string
+}
+
+export type AgentToolCategory = 'read' | 'write' | 'workflow' | 'navigation'
+
+export type AgentToolEntityType =
+  | 'client'
+  | 'project'
+  | 'library'
+  | 'brief'
+  | 'strategy'
+  | 'execution'
+  | 'workspace'
+  | 'export'
+
+export const AgentToolCallRecordSchema = z.object({
+  id: z.string(),
+  toolName: z.string(),
+  label: z.string(),
+  category: z.enum(['read', 'write', 'workflow', 'navigation']),
+  status: z.enum(['success', 'error']),
+  summary: z.string(),
+  entityType: z
+    .enum(['client', 'project', 'library', 'brief', 'strategy', 'execution', 'workspace', 'export'])
+    .optional(),
+  entityId: z.string().optional(),
+  entityName: z.string().optional()
+})
+export type AgentToolCallRecord = z.infer<typeof AgentToolCallRecordSchema>
+
+export const AgentNavigationIntentSchema = z.object({
+  section: z.enum(['agent', 'projects', 'clients', 'library', 'settings', 'project-workspace']),
+  projectId: z.string().optional(),
+  stage: z.enum(['brief', 'strategy', 'execution']).optional(),
+  strategySubView: z.enum(['directions', 'mindmap', 'moodboard', 'deck', 'outline']).optional(),
+  executionSubView: z.enum(['budget', 'materials', 'timeline']).optional(),
+  clientId: z.string().optional(),
+  libraryAssetId: z.string().optional()
+})
+export type AgentNavigationIntent = z.infer<typeof AgentNavigationIntentSchema>
+
+export interface AgentToolDescriptor {
+  name: string
+  category: AgentToolCategory
+  description: string
+  destructive?: boolean
 }
 
 export interface AgentRunRecord {
@@ -534,6 +603,7 @@ export interface AgentRunRecord {
   startedAt: string
   completedAt?: string
   events: AgentStreamEvent[]
+  toolCalls?: AgentToolCallRecord[]
   summary?: string
   errorMessage?: string
 }
@@ -550,7 +620,14 @@ export type AgentArtifactLink = z.infer<typeof AgentArtifactLinkSchema>
 
 export const AgentChatSuggestedActionSchema = z.object({
   label: z.string(),
-  kind: z.enum(['run_capability', 'open_stage', 'open_clients', 'open_library']),
+  kind: z.enum([
+    'run_capability',
+    'open_stage',
+    'open_clients',
+    'open_library',
+    'open_projects',
+    'open_settings'
+  ]),
   capability: z
     .enum([
       'agent_chat',
@@ -562,8 +639,13 @@ export const AgentChatSuggestedActionSchema = z.object({
     ])
     .optional(),
   stage: z.enum(['brief', 'strategy', 'execution']).optional(),
-  projectId: z.string().optional()
+  strategySubView: z.enum(['directions', 'mindmap', 'moodboard', 'deck', 'outline']).optional(),
+  executionSubView: z.enum(['budget', 'materials', 'timeline']).optional(),
+  projectId: z.string().optional(),
+  clientId: z.string().optional(),
+  libraryAssetId: z.string().optional()
 })
+export type AgentChatSuggestedAction = z.infer<typeof AgentChatSuggestedActionSchema>
 
 export const AgentChatMessageSchema = z.object({
   id: z.string().min(1),
@@ -584,6 +666,7 @@ export const AgentChatMessageSchema = z.object({
       'builtin-demo'
     ])
     .optional(),
+  toolCalls: z.array(AgentToolCallRecordSchema).optional(),
   artifact: AgentArtifactLinkSchema.optional(),
   suggestedActions: z.array(AgentChatSuggestedActionSchema).optional(),
   isError: z.boolean().optional()
@@ -670,25 +753,31 @@ export interface SendAgentChatInput {
   message: string
   projectId?: string
   clientId?: string
+  activeStage?: ProjectStage
+  activeView?: string
   history?: AgentChatHistoryItem[]
   providerOverride?: AIProviderKind
   modelOverride?: string
   reasoningEffort?: ReasoningEffort
 }
 
-export interface AgentChatSuggestedAction {
-  label: string
-  kind: 'run_capability' | 'open_stage' | 'open_clients' | 'open_library'
-  capability?: AICapability
-  stage?: ProjectStage
-  projectId?: string
+export interface AgentWorkspaceSync {
+  clients: ClientProfile[]
+  projects: Project[]
+  libraryItems: LibraryItem[]
+  boundProjectId?: string | null
+  boundClientId?: string | null
 }
 
 export interface SendAgentChatResult {
   runId: string
   reply: string
   providerUsed: AIProviderKind
+  toolCalls?: AgentToolCallRecord[]
+  artifact?: AgentArtifactLink
   suggestedActions?: AgentChatSuggestedAction[]
+  navigation?: AgentNavigationIntent
+  workspaceSync?: AgentWorkspaceSync
 }
 
 export interface PickedBriefFile {

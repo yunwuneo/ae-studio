@@ -280,6 +280,42 @@ export class LocalWorkspaceStore {
     return this.dataDir
   }
 
+  public syncGlobalAgentWorkspaceDir(): string {
+    const dir = path.join(this.dataDir, 'agent-workspace')
+    const ctxDir = path.join(dir, '.ae-context')
+    fs.mkdirSync(ctxDir, { recursive: true })
+    const clientMap = new Map(this.state.clients.map((c) => [c.id, c.name]))
+    const lines = [
+      '# AE Studio 全局工作空间索引（只读快照）',
+      '',
+      '> 本文件由 AE Studio 主进程自动同步，仅供阅读；请勿直接编辑本地存储文件，应通过 `ae-actions` 应用工具执行所有数据读写。',
+      '',
+      `## 客户档案（${this.state.clients.length}）`,
+      ...(this.state.clients.length > 0
+        ? this.state.clients.map(
+            (c) => `- \`${c.id}\` | **${c.name}** | ${c.industry} | 调性：${c.brandTone.join('、') || '无'}`
+          )
+        : ['- （暂无客户）']),
+      '',
+      `## 活动项目（${this.state.projects.length}）`,
+      ...(this.state.projects.length > 0
+        ? this.state.projects.map(
+            (p) =>
+              `- \`${p.id}\` | **${p.name}** | 客户：${clientMap.get(p.clientId) || '未关联'} | ${EVENT_DOMAIN_PRESETS[p.eventType].shortLabel} | ${p.city} | ${p.venueAreaSqm}㎡ | ¥${(p.budgetMin / 10000).toFixed(0)}-${(p.budgetMax / 10000).toFixed(0)}万 | 阶段：${p.stage}`
+          )
+        : ['- （暂无项目）']),
+      '',
+      `## 个人灵感资产库（${this.state.libraryItems.length}）`,
+      ...(this.state.libraryItems.length > 0
+        ? this.state.libraryItems.slice(0, 20).map(
+            (i) => `- \`${i.id}\` | ${i.title} | ${i.category} | ${i.kind}${i.isStarred ? ' | ★' : ''}`
+          )
+        : ['- （暂无资产）'])
+    ]
+    writeTextIfChanged(path.join(ctxDir, 'workspace-index.md'), lines.join('\n'))
+    return dir
+  }
+
   public getProjectWorkspaceDir(projectId: string): string {
     const project = this.state.projects.find((p) => p.id === projectId)
     if (!project) throw new Error('未找到项目')
