@@ -109,7 +109,38 @@ export class ExtensibleCliAdapter implements AIProviderAdapter {
     }
     ctx.emit({ type: 'status', message: `正在调用本机 ${this.label}…` })
 
-    const prompt = `${ctx.systemInstruction}\n\n${ctx.prompt}`
+    const transcript: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      { role: 'user', content: ctx.prompt }
+    ]
+    let turnIndex = 0
+    let lastOutput = ''
+
+    while (true) {
+      const body =
+        transcript.length === 1
+          ? transcript[0].content
+          : transcript
+              .map((m) => `${m.role === 'user' ? '【用户/工具执行反馈】' : '【你的上一轮输出】'}\n${m.content}`)
+              .join('\n\n')
+      const turnOutput = await this.runSingleTurn(binPath, `${ctx.systemInstruction}\n\n${body}`, ctx)
+      lastOutput = turnOutput
+
+      if (!ctx.continueTurn) break
+      const nextPrompt = await ctx.continueTurn(turnOutput, turnIndex)
+      turnIndex += 1
+      if (nextPrompt === null) break
+      transcript.push({ role: 'assistant', content: turnOutput })
+      transcript.push({ role: 'user', content: nextPrompt })
+    }
+
+    return { rawOutput: lastOutput }
+  }
+
+  private async runSingleTurn(
+    binPath: string,
+    prompt: string,
+    ctx: AdapterRunContext
+  ): Promise<string> {
     const extra = splitArgs(ctx.config.extraArgs)
     const modelArgs =
       ctx.modelOverride && ctx.modelOverride !== 'auto' && !extra.includes('--model')
@@ -117,7 +148,7 @@ export class ExtensibleCliAdapter implements AIProviderAdapter {
         : []
     const args = extra.length > 0 ? [...extra, ...modelArgs, prompt] : [...modelArgs, '-p', prompt]
 
-    return new Promise<AdapterRunResult>((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
       const child = spawn(binPath, args, {
         cwd: ctx.workspaceDir,
         stdio: ['ignore', 'pipe', 'pipe']
@@ -147,7 +178,7 @@ export class ExtensibleCliAdapter implements AIProviderAdapter {
       child.on('close', (code) => {
         ctx.signal.removeEventListener('abort', onAbort)
         if (code === 0 && out.trim()) {
-          resolve({ rawOutput: out.trim() })
+          resolve(out.trim())
         } else {
           reject(new Error(`${this.label} 退出异常 (${code}): ${errText.trim()}`))
         }
@@ -405,82 +436,94 @@ export class DirectOpenAICompatAdapter implements AIProviderAdapter {
 
     ctx.emit({ type: 'status', message: `正在调用 ${this.label} (${model})…` })
 
-    if (this.kind === 'api-anthropic') {
-      const resp = await fetch(`${baseUrl}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': ctx.config.apiKey.trim(),
-          'anthropic-version': '2023-06-01'
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 4096,
-          system: ctx.systemInstruction,
-          messages: [{ role: 'user', content: ctx.prompt }]
-        }),
-        signal: ctx.signal
-      })
-      if (!resp.ok) {
-        throw new Error(`Anthropic API 请求失败 (${resp.status}): ${await resp.text()}`)
+    const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      { role: 'user', content: ctx.prompt }
+    ]
+    let turnIndex = 0
+    let lastText = ''
+
+    while (true) {
+      let text = ''
+      if (this.kind === 'api-anthropic') {
+        const resp = await fetch(`${baseUrl}/v1/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': ctx.config.apiKey.trim(),
+            'anthropic-version': '2023-06-01'
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 4096,
+            system: ctx.systemInstruction,
+            messages
+          }),
+          signal: ctx.signal
+        })
+        if (!resp.ok) {
+          throw new Error(`Anthropic API 请求失败 (${resp.status}): ${await resp.text()}`)
+        }
+        const data = (await resp.json()) as { content?: Array<{ text?: string }> }
+        text = data.content?.map((c) => c.text || '').join('\n') || ''
+      } else if (this.kind === 'api-gemini') {
+        const url = `${baseUrl}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+          ctx.config.apiKey.trim()
+        )}`
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: ctx.systemInstruction }] },
+            contents: messages.map((m) => ({
+              role: m.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: m.content }]
+            }))
+          }),
+          signal: ctx.signal
+        })
+        if (!resp.ok) {
+          throw new Error(`Gemini API 请求失败 (${resp.status}): ${await resp.text()}`)
+        }
+        const data = (await resp.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+        }
+        text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || ''
+      } else {
+        const resp = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${ctx.config.apiKey.trim()}`
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'system', content: ctx.systemInstruction }, ...messages],
+            temperature: 0.7
+          }),
+          signal: ctx.signal
+        })
+
+        if (!resp.ok) {
+          throw new Error(`API 请求失败 (${resp.status}): ${await resp.text()}`)
+        }
+
+        const data = (await resp.json()) as {
+          choices?: Array<{ message?: { content?: string } }>
+        }
+        text = data.choices?.[0]?.message?.content || ''
       }
-      const data = (await resp.json()) as { content?: Array<{ text?: string }> }
-      const text = data.content?.map((c) => c.text || '').join('\n') || ''
+
+      lastText = text
       ctx.emit({ type: 'text_delta', delta: text })
-      return { rawOutput: text }
+
+      if (!ctx.continueTurn) break
+      const nextPrompt = await ctx.continueTurn(text, turnIndex)
+      turnIndex += 1
+      if (nextPrompt === null) break
+      messages.push({ role: 'assistant', content: text })
+      messages.push({ role: 'user', content: nextPrompt })
     }
 
-    if (this.kind === 'api-gemini') {
-      const url = `${baseUrl}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-        ctx.config.apiKey.trim()
-      )}`
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: ctx.systemInstruction }] },
-          contents: [{ role: 'user', parts: [{ text: ctx.prompt }] }]
-        }),
-        signal: ctx.signal
-      })
-      if (!resp.ok) {
-        throw new Error(`Gemini API 请求失败 (${resp.status}): ${await resp.text()}`)
-      }
-      const data = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-      }
-      const text =
-        data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || ''
-      ctx.emit({ type: 'text_delta', delta: text })
-      return { rawOutput: text }
-    }
-
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${ctx.config.apiKey.trim()}`
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: ctx.systemInstruction },
-          { role: 'user', content: ctx.prompt }
-        ],
-        temperature: 0.7
-      }),
-      signal: ctx.signal
-    })
-
-    if (!resp.ok) {
-      throw new Error(`API 请求失败 (${resp.status}): ${await resp.text()}`)
-    }
-
-    const data = (await resp.json()) as {
-      choices?: Array<{ message?: { content?: string } }>
-    }
-    const text = data.choices?.[0]?.message?.content || ''
-    ctx.emit({ type: 'text_delta', delta: text })
-    return { rawOutput: text }
+    return { rawOutput: lastText }
   }
 }

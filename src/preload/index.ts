@@ -21,6 +21,7 @@ const api: AEStudioAPI = {
   testProvider: (kind) => ipcRenderer.invoke(IPC_CHANNELS.AI_TEST_PROVIDER, kind),
   runAgentTask: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_RUN_TASK, input),
   sendAgentChat: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_SEND_CHAT, input),
+  listAgentTools: () => ipcRenderer.invoke(IPC_CHANNELS.AI_LIST_TOOLS),
   saveAgentThread: (thread) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_THREAD_SAVE, thread),
   deleteAgentThread: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_THREAD_DELETE, threadId),
   cancelAgentRun: (runId) => ipcRenderer.invoke(IPC_CHANNELS.AI_CANCEL_RUN, runId),

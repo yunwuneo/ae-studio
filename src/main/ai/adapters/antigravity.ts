@@ -682,14 +682,33 @@ export class AntigravityAdapter implements AIProviderAdapter {
             message: 'Antigravity ACP 会话已就绪，正在执行客策推演与检索…'
           })
 
-          const promptRes = await sendRequest('session/prompt', {
-            sessionId,
-            prompt: [{ type: 'text', text: `${ctx.systemInstruction}\n\n${ctx.prompt}` }]
-          })
+          let nextPromptText: string | null = `${ctx.systemInstruction}\n\n${ctx.prompt}`
+          let turnIndex = 0
+          let lastNonEmptyText = ''
 
-          if (!collectedText.trim() && typeof promptRes.text === 'string') {
-            collectedText = promptRes.text
+          while (nextPromptText !== null) {
+            collectedText = ''
+            const promptRes = await sendRequest('session/prompt', {
+              sessionId,
+              prompt: [{ type: 'text', text: nextPromptText }]
+            })
+
+            if (!collectedText.trim() && typeof promptRes.text === 'string') {
+              collectedText = promptRes.text
+            }
+            const turnOutput = collectedText.trim()
+            if (turnOutput) {
+              lastNonEmptyText = turnOutput
+            }
+
+            if (!ctx.continueTurn) {
+              break
+            }
+            nextPromptText = await ctx.continueTurn(turnOutput, turnIndex)
+            turnIndex += 1
           }
+
+          collectedText = collectedText.trim() || lastNonEmptyText
           if (!collectedText.trim()) {
             throw new Error('Antigravity ACP 未返回文本内容')
           }
@@ -711,7 +730,40 @@ export class AntigravityAdapter implements AIProviderAdapter {
       message: `正在通过非交互 CLI 调用 Antigravity (${path.basename(binPath)} -p)…`
     })
 
-    const combinedPrompt = `${ctx.systemInstruction}\n\n${ctx.prompt}`
+    const transcript: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      { role: 'user', content: ctx.prompt }
+    ]
+    let turnIndex = 0
+    let lastOutput = ''
+
+    while (true) {
+      const conversationBody =
+        transcript.length === 1
+          ? transcript[0].content
+          : transcript
+              .map((m) => `${m.role === 'user' ? '【用户/系统反馈】' : '【你的上一轮输出】'}\n${m.content}`)
+              .join('\n\n')
+      const combinedPrompt = `${ctx.systemInstruction}\n\n${conversationBody}`
+      const turnOutput = await this.runSinglePrintCli(binPath, extra, combinedPrompt, ctx)
+      lastOutput = turnOutput
+
+      if (!ctx.continueTurn) break
+      const nextPrompt = await ctx.continueTurn(turnOutput, turnIndex)
+      turnIndex += 1
+      if (nextPrompt === null) break
+      transcript.push({ role: 'assistant', content: turnOutput })
+      transcript.push({ role: 'user', content: nextPrompt })
+    }
+
+    return { rawOutput: lastOutput }
+  }
+
+  private async runSinglePrintCli(
+    binPath: string,
+    extra: string[],
+    combinedPrompt: string,
+    ctx: AdapterRunContext
+  ): Promise<string> {
     const filteredExtra = extra.filter((a) => a !== 'acp' && a !== '--acp')
     const modelArgs =
       ctx.modelOverride && ctx.modelOverride !== 'auto' && !filteredExtra.includes('--model')
@@ -723,7 +775,7 @@ export class AntigravityAdapter implements AIProviderAdapter {
         : []
     const args = [...filteredExtra, ...modelArgs, ...effortArgs, '-p', combinedPrompt]
 
-    return new Promise<AdapterRunResult>((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
       const child = spawn(binPath, args, {
         cwd: ctx.workspaceDir,
         env: { ...process.env },
@@ -761,7 +813,7 @@ export class AntigravityAdapter implements AIProviderAdapter {
       child.on('close', (code) => {
         ctx.signal.removeEventListener('abort', onAbort)
         if (code === 0 && stdoutBuffer.trim()) {
-          resolve({ rawOutput: stdoutBuffer.trim() })
+          resolve(stdoutBuffer.trim())
         } else {
           reject(
             new Error(

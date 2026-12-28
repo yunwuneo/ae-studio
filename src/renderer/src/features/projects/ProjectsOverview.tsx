@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { FolderOpen, MessageSquare, Plus, Trash2 } from 'lucide-react'
+import { formatBudgetDisplay } from '@shared/briefSync'
 import { EVENT_DOMAIN_PRESETS } from '@shared/presets'
 import type { EventType, Project, ProjectStage } from '@shared/types'
 import { OverflowMenu } from '../../components/ui/OverflowMenu'
@@ -139,8 +140,7 @@ export const ProjectsOverview: React.FC = () => {
                         {status.label}
                       </span>
                       <span className="text-zinc-500 dark:text-zinc-400 tabular-nums w-36 text-right">
-                        ¥{(project.budgetMin / 10000).toFixed(0)}–
-                        {(project.budgetMax / 10000).toFixed(0)}万
+                        {formatBudgetDisplay(project.budgetMin, project.budgetMax)}
                         {project.targetDate ? ` · ${project.targetDate.slice(5)}` : ''}
                       </span>
                       <div className="opacity-70 group-hover:opacity-100 transition-opacity">

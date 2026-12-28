@@ -5,6 +5,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Maximize2,
   RefreshCw,
   Sparkles,
   Square
@@ -41,6 +42,7 @@ export const StrategyLabView: React.FC<StrategyLabViewProps> = ({ project, clien
     isAgentRunning,
     activeRunMeta,
     latestLiveStatus,
+    setTaskProgressMinimized,
     exportProject
   } = useWorkspaceStore()
 
@@ -147,14 +149,24 @@ export const StrategyLabView: React.FC<StrategyLabViewProps> = ({ project, clien
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#225d4e] dark:text-emerald-400 shrink-0" />
             <span className="truncate">{latestLiveStatus?.text || '正在执行策略调研…'}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => void cancelActiveRun()}
-            className="inline-flex items-center gap-1 text-[11.5px] text-zinc-400 hover:text-rose-500 shrink-0"
-          >
-            <Square className="w-2.5 h-2.5 fill-current" />
-            中止
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTaskProgressMinimized(false)}
+              className="inline-flex items-center gap-1 text-[11.5px] text-[#225d4e] dark:text-emerald-300 hover:underline"
+            >
+              <Maximize2 className="w-3 h-3" />
+              展开进度
+            </button>
+            <button
+              type="button"
+              onClick={() => void cancelActiveRun()}
+              className="inline-flex items-center gap-1 text-[11.5px] text-zinc-400 hover:text-rose-500"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              中止
+            </button>
+          </div>
         </div>
       )}
 
